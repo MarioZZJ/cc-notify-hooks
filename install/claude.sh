@@ -22,12 +22,13 @@ RED='\033[0;31m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
+PLATFORM="$(uname -s)"
 IS_MACOS=false
-[[ "$(uname -s)" == "Darwin" ]] && IS_MACOS=true
+[[ "$PLATFORM" == "Darwin" ]] && IS_MACOS=true
 
 echo "========================================="
 echo "  cc-notify-hooks - Claude Code 独立安装"
-echo "  平台: $(uname -s) $(uname -m)"
+echo "  平台: $PLATFORM $(uname -m)"
 echo "========================================="
 echo ""
 
@@ -75,6 +76,7 @@ CHANNEL_DEFS=(
     "dingtalk|钉钉|300|webhook:Webhook URL"
     "slack|Slack|300|webhook:Webhook URL"
     "discord|Discord|300|webhook:Webhook URL"
+    "linux|Linux 桌面通知|3|"
 )
 
 # 读取已有配置
@@ -123,6 +125,15 @@ if [ -f "${HOOKS_DIR}/notify.conf" ] && [ ! -f "$CONFIG_FILE" ]; then
     echo ""
 fi
 
+DEFAULT_CHANNEL=""
+if [ ! -f "$CONFIG_FILE" ]; then
+    if $IS_MACOS; then
+        DEFAULT_CHANNEL=macos
+    elif [ "$PLATFORM" = "Linux" ] && command -v notify-send &>/dev/null; then
+        DEFAULT_CHANNEL=linux
+    fi
+fi
+
 # 列出 channel 让用户选择
 echo "  可用的通知渠道："
 echo ""
@@ -130,20 +141,20 @@ idx=1
 for def in "${CHANNEL_DEFS[@]}"; do
     IFS='|' read -r name display delay _fields <<< "$def"
     current_enabled=$(_read_json ".channels.${name}.enabled" "false")
-    if [ "$current_enabled" = "true" ]; then
+    if [ "$current_enabled" = "true" ] || [ "$name" = "$DEFAULT_CHANNEL" ]; then
         mark="${GREEN}✓${NC}"
     else
         mark=" "
-    fi
-    # macOS 在 macOS 上默认启用
-    if [ "$name" = "macos" ] && $IS_MACOS && [ "$current_enabled" = "false" ] && [ ! -f "$CONFIG_FILE" ]; then
-        mark="${GREEN}✓${NC}"
     fi
     printf "  %s [%b] %2d. %-30s (默认延迟 %ss)\n" "" "$mark" "$idx" "$display" "$delay"
     idx=$((idx + 1))
 done
 echo ""
-echo -e "  ${CYAN}输入编号启用渠道（逗号分隔，如 1,2,7），直接回车保持当前配置${NC}"
+enter_hint="直接回车保持当前配置"
+if [ "$DEFAULT_CHANNEL" = "linux" ]; then
+    enter_hint="直接回车启用 Linux 桌面通知"
+fi
+echo -e "  ${CYAN}输入要启用的渠道编号（逗号分隔，如 1,2,7），$enter_hint${NC}"
 
 printf "  选择: "
 read -r selection
@@ -173,6 +184,8 @@ else
         while IFS= read -r name; do
             _enable_channel "$name"
         done < <(jq -r '.channels // {} | to_entries[] | select(.value.enabled == true) | .key' "$CONFIG_FILE" 2>/dev/null)
+    elif [ -n "$DEFAULT_CHANNEL" ]; then
+        _enable_channel "$DEFAULT_CHANNEL"
     fi
     # macOS fallback
     if $IS_MACOS && [ "$ENABLED_CHANNELS" = '{}' ]; then
@@ -193,7 +206,6 @@ for def in "${CHANNEL_DEFS[@]}"; do
     fi
 
     if [ -z "$fields" ]; then
-        # 无凭证的 channel（macOS）
         continue
     fi
 
@@ -232,10 +244,8 @@ done
 # 构建 JSON 配置
 CONFIG_JSON='{"channels":{},"rate_limit":10}'
 
-# 读取已有 rate_limit
 if [ -f "$CONFIG_FILE" ]; then
-    old_rate=$(jq -r '.rate_limit // 10' "$CONFIG_FILE")
-    CONFIG_JSON=$(echo "$CONFIG_JSON" | jq --argjson rl "$old_rate" '.rate_limit = $rl')
+    CONFIG_JSON=$(jq '.channels //= {} | .rate_limit //= 10' "$CONFIG_FILE")
 fi
 
 for def in "${CHANNEL_DEFS[@]}"; do
@@ -244,13 +254,12 @@ for def in "${CHANNEL_DEFS[@]}"; do
     enabled="false"
     _channel_enabled "$name" && enabled="true"
 
-    # 构建 channel 对象
-    ch_json=$(jq -n --argjson enabled "$enabled" --argjson delay "$delay" '{enabled: $enabled, delay: $delay}')
-
-    # macOS 特殊字段
-    if [ "$name" = "macos" ]; then
-        ch_json=$(echo "$ch_json" | jq '. + {sound: "Glass", events: ["notification"]}')
-    fi
+    ch_json=$(jq --arg name "$name" --argjson enabled "$enabled" --argjson delay "$delay" '
+        (if $name == "macos" then {sound: "Glass", events: ["notification"]}
+         elif $name == "linux" then {events: ["notification"]}
+         else {} end)
+        + {delay: $delay} + (.channels[$name] // {}) + {enabled: $enabled}
+    ' <<< "$CONFIG_JSON")
 
     # 添加凭证字段
     if [ -n "$fields" ]; then
@@ -369,8 +378,9 @@ if [ "$ENABLED_COUNT" -eq 0 ]; then
 else
     echo "  已启用的渠道："
     for def in "${CHANNEL_DEFS[@]}"; do
-        IFS='|' read -r name display delay _ <<< "$def"
+        IFS='|' read -r name display _ _ <<< "$def"
         if _channel_enabled "$name"; then
+            delay=$(_read_json ".channels.${name}.delay" "15")
             echo -e "  ${GREEN}✓${NC} ${display} (延迟 ${delay}s)"
         fi
     done

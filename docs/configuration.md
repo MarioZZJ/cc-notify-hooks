@@ -12,7 +12,7 @@ Claude Code 中运行：
 /cc-notify-hooks:config
 ```
 
-ChatGPT Codex 插件也提供 `config` 技能及 setup 入口。向导会显示已有配置状态，帮助选择短通知与长通知渠道、填写凭据、调整延迟，并提供连通性测试。DeepSeek Harness 与 Magpie 通常直接编辑配置文件。
+ChatGPT Codex 插件提供 `config` 技能及 setup 入口。Google Antigravity 也可使用 `config` 技能，凭据可由用户在本地配置文件填写。向导会显示已有配置状态，帮助选择短通知与长通知渠道、调整延迟，并提供连通性测试。DeepSeek Harness、Magpie 与 Reasonix 可直接编辑配置文件。
 
 ## 配置文件位置
 
@@ -20,25 +20,28 @@ ChatGPT Codex 插件也提供 `config` 技能及 setup 入口。向导会显示�
 | --- | --- |
 | ChatGPT Codex 插件 | `${PLUGIN_DATA}/notify.json` |
 | Claude Code 插件 | `${CLAUDE_PLUGIN_DATA}/notify.json` |
+| Google Antigravity | `${PLUGIN_DATA}/notify.json` 或 `${GEMINI_HOME:-~/.gemini}/cc-notify-hooks/notify.json`；仓库安装器默认在后者创建配置 |
 | Magpie | `~/.config/cc-notify-hooks/notify.json` |
 | ChatGPT Codex 独立安装 | `${CODEX_HOME:-~/.codex}/cc-notify-hooks/notify.json` |
+| Reasonix | `${REASONIX_HOME:-~/.reasonix}/cc-notify-hooks/notify.json` |
 | DeepSeek Harness | `${DSH_HOME:-~/.dsh}/cc-notify-hooks/notify.json` |
 | Claude Code 独立安装 | `~/.claude/hooks/notify.json` |
 
 插件数据目录由宿主提供。优先通过配置技能写入实际数据目录，或编辑已经使用的配置文件；不要把凭据写进随升级替换的插件缓存。
 
-运行时按以下顺序选择第一个已存在的配置文件：
+未设置 `CC_NOTIFY_CONFIG` 时，Antigravity 的 hook 优先查找 `${PLUGIN_DATA}/notify.json` 和 `${GEMINI_HOME:-~/.gemini}/cc-notify-hooks/notify.json`。共享发送脚本按以下顺序使用第一个已存在的文件：
 
 1. `CC_NOTIFY_CONFIG` 指定的路径。
 2. `${PLUGIN_DATA}/notify.json`。
 3. `${CLAUDE_PLUGIN_DATA}/notify.json`。
 4. `~/.config/cc-notify-hooks/notify.json`。
 5. `${CODEX_HOME:-~/.codex}/cc-notify-hooks/notify.json`。
-6. `${REASONIX_HOME:-~/.reasonix}/cc-notify-hooks/notify.json`，兼容已有 Reasonix 配置。
-7. `${DSH_HOME:-~/.dsh}/cc-notify-hooks/notify.json`。
-8. `~/.claude/hooks/notify.json`。
+6. `${GEMINI_HOME:-~/.gemini}/cc-notify-hooks/notify.json`。
+7. `${REASONIX_HOME:-~/.reasonix}/cc-notify-hooks/notify.json`。
+8. `${DSH_HOME:-~/.dsh}/cc-notify-hooks/notify.json`。
+9. `~/.claude/hooks/notify.json`。
 
-独立安装器会将自己的配置路径绑定到 hook 命令。DeepSeek Harness 的 `configFile` / `stateDir` 与 Magpie 的 `configPath` / `stateDir` 设置见[安装指南](getting-started.md)。
+Claude Code 与 ChatGPT Codex 的独立安装器会将自己的配置路径绑定到 hook 命令。Antigravity 的状态目录默认为 `${PLUGIN_DATA}/state`，未注入 `PLUGIN_DATA` 时使用 `${GEMINI_HOME:-~/.gemini}/cc-notify-hooks/state`，也可用 `CC_NOTIFY_STATE_DIR` 覆盖。DeepSeek Harness 的 `configFile` / `stateDir` 与 Magpie 的 `configPath` / `stateDir` 设置见[安装指南](getting-started.md)。
 
 ### 手动创建配置
 
@@ -61,7 +64,9 @@ cp config/notify.example.json ~/.claude/hooks/notify.json
 
 ## 默认行为与示例
 
-模板默认只启用 macOS，延迟 3 秒，订阅 `notification`。其他 10 个渠道默认关闭。需要正常回合结束提醒时，为所需渠道添加 `stop`。
+模板默认启用 `macos` 和 `linux`，均延迟 3 秒并只订阅 `notification`。插件按运行脚本的操作系统分发桌面通知。其余 10 个标准渠道默认关闭。需要正常回合结束提醒时，为所需渠道添加 `stop`。
+
+未找到配置文件时，macOS 和装有 `notify-send` 的 Linux 会尝试在 3 秒后发送 `notification` 桌面提醒。Linux 仍需可用的用户 D-Bus 桌面通知服务。
 
 以下示例启用桌面通知、Bark 与 Telegram：
 
@@ -69,6 +74,11 @@ cp config/notify.example.json ~/.claude/hooks/notify.json
 {
   "channels": {
     "macos": {
+      "enabled": true,
+      "delay": 3,
+      "events": ["notification", "stop"]
+    },
+    "linux": {
       "enabled": true,
       "delay": 3,
       "events": ["notification", "stop"]
@@ -96,7 +106,7 @@ cp config/notify.example.json ~/.claude/hooks/notify.json
 
 | 字段 | 含义 |
 | --- | --- |
-| `channels.<name>.enabled` | 只有 `true` 的渠道会加入发送队列 |
+| `channels.<name>.enabled` | 设为 `true` 可启用该渠道。桌面渠道还需匹配脚本运行的操作系统 |
 | `channels.<name>.delay` | 插件收到事件后的等待秒数；各渠道独立计算 |
 | `channels.<name>.events` | 可选的事件类型数组；省略时不做类型筛选，当前正常入口使用 `notification` 与 `stop` |
 | `channels.<name>.format` | 长通知格式：飞书默认 `card`，企业微信／钉钉／Slack 默认 `markdown`，Discord 默认 `embed`；可设为 `text` |
@@ -108,7 +118,7 @@ cp config/notify.example.json ~/.claude/hooks/notify.json
 | 配置值 | 对应通知 |
 | --- | --- |
 | `notification` | 等待确认、结构化提问、异常；Magpie 的模型响应完成与模型请求异常也使用此值 |
-| `stop` | Claude Code、ChatGPT Codex、DeepSeek Harness 的正常回合结束 |
+| `stop` | Claude Code、ChatGPT Codex、Google Antigravity、DeepSeek Harness、Reasonix 的正常回合结束 |
 
 Magpie 的完成消息使用 `notification`。为 Magpie 只设置 `events: ["stop"]` 不会收到网关响应消息。
 
@@ -119,6 +129,7 @@ Magpie 的完成消息使用 `notification`。为 Magpie 只设置 `events: ["st
 | 渠道 | 配置名称 | 默认延迟 | 默认格式或方式 | 主要字段 |
 | --- | --- | --- | --- | --- |
 | macOS | `macos` | 3 秒 | 系统通知 | 可选 `sound`，默认 `Glass` |
+| Linux | `linux` | 3 秒 | `notify-send` 调用用户 D-Bus 桌面通知服务 | 无凭据 |
 | Telegram | `telegram` | 5 秒 | Bot 消息 | `bot_token`、`chat_id` |
 | Bark | `bark` | 15 秒 | 推送服务 | `key`、可选 `server` / `sound` |
 | Pushover | `pushover` | 15 秒 | 跨平台推送 | `app_token`、`user_key` |
@@ -132,11 +143,19 @@ Magpie 的完成消息使用 `notification`。为 Magpie 只设置 `events: ["st
 
 Bark 的默认 `server` 为 `https://api.day.app`，ntfy 为 `https://ntfy.sh`。配置模板中的凭据均为占位值。
 
+上述为 12 个标准渠道。另附 `cmux`，可手动在 `channels` 中添加配置，使用本机 `cmux notify`。
+
 ## 渠道凭据
 
 ### macOS
 
-使用系统 `osascript`，无需服务端凭据。可通过 `sound` 设置提示音。脚本只能在运行它的 Mac 上生成原生通知；未找到配置文件时，macOS 对 `notification` 事件提供 3 秒默认提醒，其他平台不发送。
+使用系统 `osascript`，无需服务端凭据。可通过 `sound` 设置提示音。桌面通知显示在运行脚本的 Mac 上。
+
+### Linux
+
+`linux` 通过 `notify-send` 将标题和短正文送到脚本运行用户的 D-Bus 桌面通知服务，无需渠道凭据。已有 `notify.json` 可从模板合并 `channels.linux`。依赖安装和测试方法见[安装指南](getting-started.md#依赖)及[验证安装](getting-started.md#验证安装)。
+
+通过 SSH 运行脚本时，桌面通知只发往远端主机上该用户可访问的桌面会话。如果没有设置 `DBUS_SESSION_BUS_ADDRESS`，脚本会在可用时使用运行用户的 D-Bus 套接字 `${XDG_RUNTIME_DIR:-/run/user/$UID}/bus`。Linux 主机没有可用的桌面通知服务时，请启用 Telegram、Bark 等手机渠道。
 
 ### Bark
 
@@ -194,8 +213,10 @@ Bark 的默认 `server` 为 `https://api.day.app`，ntfy 为 `https://ntfy.sh`�
 | --- | --- | --- |
 | Claude Code | `Notification`、`AskUserQuestion`、`Stop`、`StopFailure` | 新输入、普通工具开始、工具成功／失败、提问结束、`SessionEnd` |
 | ChatGPT Codex | `PermissionRequest`、`request_user_input`、`Stop` | 新输入、普通工具开始、工具完成、提问结束、`Interrupt`、`SessionEnd` |
+| Google Antigravity | `ask_question`、正常回合结束、回合错误或调用／令牌上限 | 模型再次开始调用、普通工具活动、提问结束、用户取消 |
 | DeepSeek Harness | 审批等待、结构化提问、正常回合结束、错误／阻止／输出上限 | 审批决定、提问结束或取消、新输入、新回合、Agent 销毁、插件卸载 |
 | Magpie | 可识别的完整文本响应、请求错误 | 同会话下一次网关请求 |
+| Reasonix | `Notification`（含权限等待）、`ask`、`Stop` | 新输入、普通工具开始、匹配 `AskUserQuestion` 的工具结束 |
 
 取消作用于尚未发送的通知。已送达的消息保留；其他会话继续独立排队。查看通知本身不会生成宿主后续活动信号。
 
@@ -225,11 +246,25 @@ Bark 的默认 `server` 为 `https://api.day.app`，ntfy 为 `https://ntfy.sh`�
 
 `request_user_input` 的等待状态通过工具 hooks 识别，复用 `notification` 渠道规则。`PermissionRequest` 可能由自动审阅或人工审批触发；当前 payload 不能精确区分人工是否正在等待，见 [#3](https://github.com/MarioZZJ/cc-notify-hooks/issues/3)。Claude Code 与 ChatGPT Codex 均不能保证在点击审批按钮的瞬间取消待发通知。
 
+### Google Antigravity 的 hooks
+
+| Hook / 条件 | 时机与作用 |
+| --- | --- |
+| `PreInvocation` | 模型调用前清理该会话的待发通知；首个模型调用还传入最后一条用户输入 |
+| `PreToolUse` · `ask_question` | 有问题时排队 `notification`（需要回复），按工具调用 ID 去重 |
+| `PreToolUse` · 其他工具 | 清理该会话的待发通知；`exit_plan_mode` 还标记本次规划到执行的交接 |
+| `PostToolUse` | `ask_question` 按调用 ID 定向清理；其他工具清理同会话的普通通知 |
+| `Stop` · 正常结束 | `NO_TOOL_CALL` 或 `INJECTED_RESPONSE` 且 `fullyIdle` 不为 `false` 时排队 `stop`（任务完成） |
+| `Stop` · 异常结束 | 错误、调用次数上限或令牌预算耗尽时排队 `notification`（任务异常） |
+| `Stop` · `USER_CANCELED` | 清理该会话的待发通知 |
+
+子代理、仍在等待后台任务的回合及 Plan/Execute 内部交接不触发完成提醒。Antigravity 没有提供独立的权限等待 hook。需要宿主自身的桌面权限提示时，可启用 Antigravity 的 `notifications: true` 设置。终止原因和适用范围见 [Antigravity 兼容性说明](compatibility.md#google-antigravity)。
+
 DeepSeek Harness 的原生审批／提问事件、最终回合结束原因，以及 Magpie 的模型响应判定详见[兼容性说明](compatibility.md)。
 
 ## 通知内容
 
-插件先归一事件字段，再按渠道渲染。通知中的 Agent 名称与实现保持一致，例如 ChatGPT Codex 显示为 `Codex`，DeepSeek Harness 显示为 `dsh`。
+插件先归一事件字段，再按渠道渲染。通知中 ChatGPT Codex 显示为 `Codex`，Google Antigravity 显示为 `Antigravity`，DeepSeek Harness 显示为 `dsh`。
 
 | 场景 | 标题示例 |
 | --- | --- |

@@ -1,9 +1,10 @@
 # cc-notify-hooks
 
-> 为 Claude Code、ChatGPT Codex、DeepSeek Harness 与 Magpie 接入桌面和手机通知。多个会话并行时及时提醒，离开电脑后通过消息渠道带回结果。本文供获得用户安装指令的 Agent 使用，包含安装、配置与不发送通知的检查步骤。
+> 为 Claude Code、ChatGPT Codex、Google Antigravity、DeepSeek Harness、Magpie 与 Reasonix 接入桌面和手机通知。多个会话并行时及时提醒，离开电脑后通过消息渠道带回结果。本文供获得用户安装指令的 Agent 使用，包含安装、配置与不发送通知的检查步骤。
 
 - 项目主页：https://mariozzj.github.io/cc-notify-hooks/
 - 源码仓库：https://github.com/MarioZZJ/cc-notify-hooks
+- v2.6.0 发布说明：https://github.com/MarioZZJ/cc-notify-hooks/releases/tag/v2.6.0
 - Git 地址：https://github.com/MarioZZJ/cc-notify-hooks.git
 - 本指南：https://mariozzj.github.io/cc-notify-hooks/llms.txt
 
@@ -16,9 +17,9 @@
 
 ## 先确定实际安装环境
 
-1. 优先使用用户已说明的目标；否则结合当前宿主、可用命令、版本、已有插件注册与配置识别目标。可只读检查 command -v claude codex dsh magpie、对应版本与插件列表。不要把发现多个可执行文件当成安装全部入口的指令；确实无法区分目标或 profile 时，再询问用户。
-2. 安装发生在实际执行 Agent hooks 的环境。ChatGPT Codex 需要支持本地插件与 hooks 的运行环境；普通聊天页面、不能访问本机的远程沙箱并不自动具备此能力。远程主机上的 macOS 通知不会显示到用户另一台电脑，应配置该环境可访问的手机或消息渠道。
-3. 检查 Bash、jq、curl；从 Git 克隆时还需 git。macOS 原生通知依赖 osascript。缺少依赖时，按实际操作系统与既有包管理器补齐所需依赖，不顺带升级无关软件。
+1. 优先使用用户已说明的目标；否则结合当前宿主、可用命令、版本、已有插件注册与配置识别目标。可只读检查 command -v claude codex agy dsh magpie reasonix、对应版本与插件列表。Antigravity App／IDE 用户可能没有 agy 命令，可结合当前宿主、${GEMINI_CONFIG_DIR:-${GEMINI_HOME:-~/.gemini}/config}/plugins/ 及 transcriptPath 中的 /antigravity/、/antigravity-cli/、/antigravity-ide/ 判断。`~/.gemini` 目录本身不足以确认正在运行 Antigravity。确实无法区分目标或 profile 时，再询问用户。
+2. 安装发生在实际执行 Agent hooks 的环境。ChatGPT Codex 需要支持本地插件与 hooks 的运行环境。桌面通知显示在运行脚本的主机上。通过 SSH 在 Linux 运行脚本时，通知只能发往远端主机上该用户可访问的桌面会话。无可用桌面通知服务的 Linux 主机可配置 Telegram、Bark 等手机渠道。
+3. 检查 Bash、jq 和 curl，从 Git 克隆时还需 git。macOS 桌面渠道使用 osascript。Linux 桌面渠道需要 notify-send（Debian/Ubuntu 的 libnotify-bin 包）和运行用户可访问的 D-Bus 桌面通知服务。按选定渠道、运行环境和既有包管理器补齐所需依赖。
 4. 先检查是否已经安装。更新既有入口，避免 marketplace 插件、独立 hooks 与网关插件重复注册。原生入口与 Magpie 同时启用会分别通知，只有用户确实需要两个层次时才并用。
 5. 修改前备份受影响的配置，保留已有 hooks、其他插件、渠道凭据、事件订阅与自定义 stateDir；只合并本插件需要的字段。不得用模板替换整个 settings.json、hooks.json、config.toml 或 notify.json。
 
@@ -58,6 +59,24 @@ codex plugin add cc-notify-hooks@cc-notify-hooks
 
 插件脚本升级后也需要重新审阅，即使命令文本没有变化。保留宿主的信任审阅流程，并在安装结果中明确仍需完成的审阅或刷新步骤。
 
+## 安装 Google Antigravity
+
+Antigravity App、CLI（agy）、IDE 和编辑器扩展共享同机同一用户的全局插件。安装在实际运行宿主的本机或 SSH 主机。云端 Remote Agents 不加载本地命令 hooks。
+
+有 agy 1.5.13 或更新版本时，先用 agy plugin list 核对已有注册。可从 GitHub 子目录安装：
+
+```bash
+agy plugin install https://github.com/MarioZZJ/cc-notify-hooks/tree/main/plugins/cc-notify-hooks
+```
+
+已有本地仓库时，可从仓库根目录执行 agy plugin install ./plugins/cc-notify-hooks。仅使用 App 或 IDE 且 agy 不在 PATH 时，在克隆的仓库根目录运行 bash install.sh agy。安装器将插件部署至 ${GEMINI_CONFIG_DIR:-${GEMINI_HOME:-~/.gemini}/config}/plugins/cc-notify-hooks，经宿主发现并启用。通过 agy plugin list 或宿主插件界面确认加载，无需手工编辑 Antigravity 的 config.json。
+
+未设置 CC_NOTIFY_CONFIG 时，Antigravity 的 hook 优先查找 ${PLUGIN_DATA}/notify.json 和 ${GEMINI_HOME:-~/.gemini}/cc-notify-hooks/notify.json，再走共享配置链。直接用 agy 安装后，如需新建配置，将配置模板复制到对应的用户配置目录。可用 config 技能选择渠道。ask_question 支持多选和字符串选项，凭据由用户在本地填写。notification 用于结构化提问和回合异常，stop 用于正常回合完成。Antigravity 暂无独立的权限等待 hook。
+
+更新时使用原来源的安装命令。卸载使用 agy plugin uninstall cc-notify-hooks 或桌面插件管理界面。保留独立存放的通知配置以供重装。
+
+从本地仓库安装时，可运行 agy plugin validate ./plugins/cc-notify-hooks 检查插件结构，该命令不发送通知。
+
 ## 安装 DeepSeek Harness
 
 展示名称使用 DeepSeek Harness；实际命令为 dsh，包名为 dsh-notify-hooks。使用 0.2.2-rc.3 或更新的兼容版本。先选择需要长期保留的目录；若已有本仓库，检查并复用，避免覆盖用户改动。
@@ -94,6 +113,10 @@ bash install.sh magpie
 
 Magpie 观察经过网关的模型响应与请求错误，不能把一次模型响应称为整个 Agent 任务完成。权限等待、结构化提问与原生回合结束需要对应 Agent 的原生入口。远程包安装与自定义路径选项见完整安装指南。
 
+## 安装 Reasonix
+
+仓库内的 reasonix-plugin.json 提供原生插件入口。在本地仓库根目录执行 reasonix plugin install ./plugins/cc-notify-hooks --link --yes，保留仓库目录。通知配置默认使用 ${REASONIX_HOME:-~/.reasonix}/cc-notify-hooks/notify.json，可由用户在本地编辑。用 reasonix hook list --json 核对注册，重启会话以加载 hooks。交互式安装器及更新和卸载说明见完整安装指南。
+
 ## 找到并保留正确的配置文件
 
 优先遵循安装器或插件选项已绑定的路径。通用发送脚本按以下顺序查找存在的文件，只检查已定义且非空的环境变量：
@@ -103,29 +126,35 @@ Magpie 观察经过网关的模型响应与请求错误，不能把一次模型�
 3. ${CLAUDE_PLUGIN_DATA}/notify.json（Claude Code 插件数据目录）。
 4. ~/.config/cc-notify-hooks/notify.json。
 5. ${CODEX_HOME:-~/.codex}/cc-notify-hooks/notify.json。
-6. ${REASONIX_HOME:-~/.reasonix}/cc-notify-hooks/notify.json（历史兼容路径）。
-7. ${DSH_HOME:-~/.dsh}/cc-notify-hooks/notify.json。
-8. ~/.claude/hooks/notify.json。
+6. ${GEMINI_HOME:-~/.gemini}/cc-notify-hooks/notify.json。
+7. ${REASONIX_HOME:-~/.reasonix}/cc-notify-hooks/notify.json。
+8. ${DSH_HOME:-~/.dsh}/cc-notify-hooks/notify.json。
+9. ~/.claude/hooks/notify.json。
 
 已有配置写回原路径；新建配置优先使用明确指定的路径或当前宿主提供的插件数据目录。Claude Code 独立安装使用 ~/.claude/hooks/notify.json，ChatGPT Codex 独立安装使用 ${CODEX_HOME:-~/.codex}/cc-notify-hooks/notify.json。不要猜测缓存版本路径，也不要将凭据写进插件安装缓存或仓库。
 
-仅在配置不存在时从模板创建，使用仅当前用户可读写的权限，例如 0600。DeepSeek Harness 与 Magpie 的安装器只在文件不存在时创建配置；配置文件和自定义目录仍应按实际权限检查。
+仅在配置不存在时从模板创建，使用仅当前用户可读写的权限，例如 0600。Google Antigravity、DeepSeek Harness 与 Magpie 的安装器只在文件不存在时创建配置；配置文件和自定义目录仍应按实际权限检查。
 
 ## 配置通知、完成提醒与手机渠道
 
-模板默认只启用 macOS，延迟 3 秒，events 为 ["notification"]；其他渠道默认关闭。非 macOS 环境不能依赖该默认渠道收到通知，需要配置一个可用的远程渠道。
+模板默认启用 macos 和 linux，均延迟 3 秒且 events 为 ["notification"]。桌面渠道按脚本运行的操作系统分发，其余 10 个标准渠道默认关闭。另附可手动配置的 cmux 渠道。更新旧配置时，按需合并 channels.linux 并保留现有设置。
 
 - notification：等待确认、结构化提问、异常，以及 Magpie 的网关响应与错误。
-- stop：Claude Code、ChatGPT Codex、DeepSeek Harness 的原生正常回合结束。需要完成提醒时，在所选渠道的 events 中保留原订阅并加入 stop。
+- stop：Claude Code、ChatGPT Codex、Google Antigravity、DeepSeek Harness、Reasonix 的原生正常回合结束。需要完成提醒时，在所选渠道的 events 中保留原订阅并加入 stop。
 - 每个渠道的 delay 单位是秒，从插件收到对应事件开始计时，宿主自身的事件等待时间另计。长通知不会根据任务已经运行多久自动触发。
-- 默认延迟：macOS 3 秒；Telegram 5 秒；Bark、Pushover、ntfy、Gotify 15 秒；企业微信、飞书、钉钉、Slack、Discord 300 秒。每个渠道可分别调整。
+- 默认延迟为 macOS 和 Linux 3 秒，Telegram 5 秒，Bark、Pushover、ntfy、Gotify 15 秒，企业微信、飞书、钉钉、Slack、Discord 300 秒。每个渠道可分别调整。
 
-例如，要配置“桌面等待与完成提醒 + 飞书完成提醒”，合并以下渠道字段，保留文件中其他内容。macos 仅用于实际运行脚本的 Mac；飞书保持关闭，待用户在本地填写有效 webhook 后再改为 enabled: true：
+例如，要配置“桌面等待与完成提醒 + 飞书完成提醒”，合并以下渠道字段，保留文件中其他内容。飞书保持关闭，待用户在本地填写有效 webhook 后再改为 enabled: true。
 
 ```json
 {
   "channels": {
     "macos": {
+      "enabled": true,
+      "delay": 3,
+      "events": ["notification", "stop"]
+    },
+    "linux": {
       "enabled": true,
       "delay": 3,
       "events": ["notification", "stop"]

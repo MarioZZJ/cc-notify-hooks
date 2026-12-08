@@ -1,6 +1,6 @@
 # cc-notify-hooks — Claude 目录提交材料
 
-资料日期：2026-11-15（Asia/Shanghai）。适用于 Claude 开发者门户的插件包（Plugin bundle）提交；数据处理说明对应当前仓库的 Claude Code hooks 与共享通知脚本。
+适用于 Claude 开发者门户的插件包（Plugin bundle）提交。数据处理说明对应 v2.6.0 的 Claude Code hooks 与共享通知脚本。
 
 ## 1. 来源与展示字段
 
@@ -11,7 +11,7 @@
 | Repository | `MarioZZJ/cc-notify-hooks` |
 | Plugin path | `plugins/cc-notify-hooks` |
 | Branch or tag / Tracked branch or tag | `main` |
-| 当前清单版本 | `2.5.0`，以提交所对应提交中的清单为准 |
+| 清单版本 | `2.6.0`，以申报来源的清单为准 |
 | 清单作者 | `MarioZZJ` |
 | License | MIT |
 | 分类建议（如门户提供） | Productivity / 开发效率 |
@@ -35,13 +35,13 @@ Tiered alerts for Claude Code questions, permissions, completion, and failures. 
 
 cc-notify-hooks 在 Claude Code 需要回复、请求权限、结束任务或报告受支持的失败事件时发送提醒。用户可分别设置桌面、手机和团队消息渠道的延迟；宿主报告后续输入或相关工具活动后，插件取消对应会话尚未发送的提醒。
 
-插件通过本地 Bash 脚本运行，支持 macOS 系统通知、Bark、Telegram、Pushover、ntfy、Gotify、企业微信、飞书、钉钉、Slack 和 Discord。网络通知使用用户提供的账号凭据、服务器地址或 webhook。通知可包含项目、消息摘要和会话信息；丰富格式还可包含工作目录、主机名、模型和首题选项。默认调试日志会在本机保存通知脚本收到的完整事件载荷，插件没有固定的日志保留期限。
+插件通过本地 Bash 脚本运行，支持 12 个标准渠道，包括 macOS 和 Linux 桌面通知、Bark、Telegram、Pushover、ntfy、Gotify、企业微信、飞书、钉钉、Slack 和 Discord，另附 cmux 渠道。网络通知使用用户提供的账号凭据、服务器地址或 webhook。通知可包含项目、消息摘要和会话信息；丰富格式还可包含工作目录、主机名、模型和首题选项。默认调试日志会在本机保存通知脚本收到的完整事件载荷，插件没有固定的日志保留期限。
 
 **English purpose and listing description**
 
 cc-notify-hooks alerts you when Claude Code needs an answer, requests permission, finishes a turn, or reports a supported failure event. Set separate delays for desktop, phone, and team messaging channels. When the host reports follow-up input or relevant tool activity, the plugin cancels unsent notifications for the corresponding session.
 
-The plugin runs local Bash scripts and supports macOS notifications, Bark, Telegram, Pushover, ntfy, Gotify, WeCom, Feishu, DingTalk, Slack, and Discord. Network channels use credentials, server addresses, or webhooks supplied by the user. Notifications can include project names, message summaries, and session identifiers; rich formats can also include working directories, hostnames, models, and first-question options. A local debug log records full incoming notification-hook payloads by default, without a plugin-defined retention period.
+The plugin runs local Bash scripts. Its 12 standard channels include macOS and Linux desktop notifications, Bark, Telegram, Pushover, ntfy, Gotify, WeCom, Feishu, DingTalk, Slack, and Discord. It also bundles an optional cmux channel. Network channels use credentials, server addresses, or webhooks supplied by the user. Notifications can include project names, message summaries, and session identifiers. Rich formats can also include working directories, hostnames, models, and first-question options. A local debug log records full incoming notification-hook payloads by default, without a plugin-defined retention period.
 
 依据：[插件 README][plugin-readme]、[仓库 README][repo-readme]、[Claude 清单][manifest]、[事件定义][hooks]、[通知调度器][notify]。
 
@@ -50,9 +50,9 @@ The plugin runs local Bash scripts and supports macOS notifications, Bark, Teleg
 **平台和依赖**
 
 - 申报使用场景：Claude Code 本地命令 hooks。脚本依赖 Bash、`jq`、`curl` 以及常见 Unix 命令。
-- macOS 系统通知还需要 `osascript`。Linux 等具备上述命令的环境可使用已配置的网络渠道；本次申报的目标为 Claude Code。
+- macOS 桌面通知使用 `osascript`。Linux 桌面通知使用 `notify-send`，要求能访问运行用户的 D-Bus 桌面通知服务。通过 SSH 运行时，只能通知远端主机上该用户可访问的桌面会话。无可用桌面通知服务时，可启用手机渠道。
 - 仓库 README 的一条命令安装方式要求 Claude Code 2.1.275 或以上。
-- 通知渠道需要用户在相应服务中准备设备 key、机器人 token、用户标识、topic、自建服务器或 webhook。macOS 通知无需渠道凭据。
+- 网络渠道使用用户在对应服务中准备的设备 key、机器人 token、用户标识、topic、自建服务器或 webhook。macOS 和 Linux 桌面渠道无需渠道凭据。
 - 仓库还提供其他宿主的安装入口；本次提交的插件目录是上表指定目录。
 
 **中文安装与配置说明**
@@ -74,15 +74,17 @@ The plugin runs local Bash scripts and supports macOS notifications, Bark, Teleg
 
 配置向导允许选择渠道、填入凭据、调整延迟和事件范围。手动配置可参考插件内的 [config/notify.example.json][example]，把所需渠道的 `enabled` 设为 `true` 并填入自己的值。将配置保存在用户配置目录或宿主插件数据目录，避免放入插件安装缓存。`CC_NOTIFY_CONFIG` 可指定配置文件。
 
-示例配置仅启用 macOS 的 `notification` 类事件，网络渠道均默认禁用。没有找到任何配置文件时，macOS 对 `notification` 类事件安排 3 秒延迟的系统通知；其他平台直接退出。正常任务结束使用 `stop`，需要在渠道事件设置中允许。配置存在但没有可用渠道时不会发送通知。
+配置模板默认启用 `macos` 和 `linux`，均延迟 3 秒且只订阅 `notification`。插件按脚本运行的操作系统分发桌面通知，网络渠道默认关闭。正常任务结束使用 `stop`，需要在渠道事件设置中允许。
+
+未找到配置文件时，macOS 和装有 `notify-send` 的 Linux 会尝试在 3 秒后发送 `notification` 桌面提醒。Linux 仍需可用的用户 D-Bus 桌面通知服务。
 
 **English installation and configuration**
 
-Install Bash, `jq`, and `curl`. macOS desktop notifications also require `osascript`. In Claude Code 2.1.275 or later, run `/plugin install cc-notify-hooks --marketplace MarioZZJ/cc-notify-hooks`, then `/reload-plugins` and `/cc-notify-hooks:config`.
+Install Bash, `jq`, and `curl`. macOS desktop notifications use `osascript`. Linux desktop notifications require `notify-send` and access to the running user's D-Bus desktop notification service. Over SSH, the Linux channel can reach only that user's desktop on the remote host. On Linux hosts without a desktop notification service, configure a phone channel. In Claude Code 2.1.275 or later, run `/plugin install cc-notify-hooks --marketplace MarioZZJ/cc-notify-hooks`, then `/reload-plugins` and `/cc-notify-hooks:config`.
 
-Choose channels, enter your own credentials or webhook URLs, and set delays and event filters. For manual setup, use `config/notify.example.json` from the installed plugin and store the configuration in your user configuration or plugin data directory. `CC_NOTIFY_CONFIG` can select an explicit file. The example enables only macOS attention notifications; network channels are disabled. Enable `stop` events if you want normal turn-completion alerts.
+Choose channels, enter your own credentials or webhook URLs, and set delays and event filters. For manual setup, use `config/notify.example.json` from the installed plugin and store the configuration in your user configuration or plugin data directory. `CC_NOTIFY_CONFIG` can select an explicit file. The template enables `macos` and `linux` with a three-second delay for `notification` events. Desktop delivery follows the OS running the script. Network channels are disabled by default. Enable `stop` events if you want normal turn-completion alerts.
 
-With no configuration file, macOS schedules attention notifications after three seconds and other platforms send nothing. Cancellation depends on the host delivering the relevant activity event and affects only messages that have not yet been sent.
+Without a configuration file, the script tries to deliver `notification` events after three seconds on macOS or on Linux with `notify-send` installed. On Linux, delivery still requires the user's D-Bus desktop notification service. Cancellation depends on the host delivering the relevant activity event and affects only messages that have not yet been sent.
 
 **配置文件查找顺序**
 
@@ -121,7 +123,7 @@ The plugin sends HTTP requests directly from the user's machine using `curl`; th
 
 Messages contain a title and a project/message summary. Rich formats can additionally send the event and tool name, model, working directory, hostname, question count, first-question option labels, and session identifier. Structured-question rich notifications can contain the full session identifier; other rich notifications normally use its first eight characters. Required channel credentials or routing identifiers are sent to the selected provider as part of its request.
 
-Users control custom server and webhook destinations. The code does not enforce a domain allowlist or require HTTPS for user-supplied URLs. macOS notifications are displayed through the local operating system. The bundled optional cmux channel passes the title and body to the local `cmux` command when configured and available.
+Users control custom server and webhook destinations. The code does not enforce a domain allowlist or require HTTPS for user-supplied URLs. The desktop channels pass the title and short body to the operating system's notification service on the host running the script. The Linux channel uses `notify-send` to reach the running user's D-Bus notification service. The bundled optional cmux channel passes the title and body to the local `cmux` command when configured and available.
 
 ### Data retention and deletion
 
@@ -162,6 +164,7 @@ Cancellation removes unsent queue markers; it does not erase debug logs or crede
 | 渠道 / 代码 | 实际请求目标 | 发送内容及凭据 / 路由标识 |
 |---|---|---|
 | macOS / `macos.sh` | 本机 `osascript` | 短内容与提示音；该脚本不发 HTTP 请求 |
+| Linux / `linux.sh` | 本机 `notify-send`，调用运行用户的 D-Bus 桌面通知服务 | 短内容，无渠道凭据或 HTTP 请求 |
 | Bark / `bark.sh` | `${server}/push`；默认 `https://api.day.app/push` | JSON 中包含短内容、`device_key`、分组、提醒级别及可选提示音；`server` 可自定义 |
 | Telegram / `telegram.sh` | `https://api.telegram.org/bot${bot_token}/sendMessage` | JSON 中包含 `chat_id` 和短内容；机器人 token 位于 URL 路径 |
 | Pushover / `pushover.sh` | `https://api.pushover.net/1/messages.json` | 请求体包含 `app_token`（`token`）、`user_key`（`user`）、标题及短正文 |
@@ -172,7 +175,7 @@ Cancellation removes unsent queue markers; it does not erase debug logs or crede
 | 钉钉 / `dingtalk.sh` | 用户填写的完整 `webhook`；模板示例主机为 `oapi.dingtalk.com` | 默认 Markdown 丰富内容；Webhook URL 包含访问 token |
 | Slack / `slack.sh` | 用户填写的完整 `webhook`；模板示例主机为 `hooks.slack.com` | 默认 `text` 加 `blocks` 丰富内容；Webhook URL 本身是敏感凭据 |
 | Discord / `discord.sh` | 用户填写的完整 `webhook`；模板示例主机为 `discord.com` | 默认 embed 丰富内容；Webhook URL 含 id 和 token |
-| 附带 cmux / `cmux.sh` | 本机 `cmux notify`，失败或不存在时尝试 OSC 777 输出 | 短内容；不在示例配置和 11 渠道展示清单内。主调度器重定向后台标准输出，不能承诺其 OSC 回退能在该路径下显示 |
+| 附带 cmux / `cmux.sh` | 本机 `cmux notify`，失败或不存在时尝试 OSC 777 输出 | 短内容，需在 12 个标准渠道之外手动配置。主调度器重定向后台标准输出，不能承诺其 OSC 回退能在该路径下显示 |
 
 配置中的 `server` 和 `webhook` 直接参与构造请求。以上示例域名不构成允许名单，实际目标可以是用户自己的服务；代码没有限制自定义目标必须使用 HTTPS。运行时只调用配置中启用且存在对应脚本的渠道。上述通知路径中未发现写死的项目维护者接收端或独立分析上报端。
 
@@ -187,7 +190,7 @@ Cancellation removes unsent queue markers; it does not erase debug logs or crede
 | 待发标记 | 状态目录下 `pending_<session>_<kind>_<call>_<time>_<pid>`；文件内容为事件类别 | 新通知通常替换同会话标记；宿主清理事件删除对应标记；后台队列结束删除本次标记。空队列退出或进程中断可留下文件，没有超时回收 |
 | 限流记录 | 状态目录下 `last_<session>_<kind>`；内容为时间戳和调用 id | 后续同会话同类事件覆盖；`clear_pending.sh` 不删除，没有过期清扫 |
 | 退出抑制标记 | 状态目录下 `exiting_<session>` | `/exit` 输入创建；相应 Stop 处理或后续非 `/exit` 输入移除。仅发生 `SessionEnd` 不保证移除，没有定时删除 |
-| 系统显示与外部服务 | macOS 通知系统、用户选定的推送服务、群聊和设备 | 插件未实现删除已交付消息的接口，不能代表这些系统承诺保留期限 |
+| 系统显示与外部服务 | macOS 通知系统、Linux 用户 D-Bus 桌面通知服务、用户选定的推送服务、群聊和设备 | 插件未实现删除已交付消息的接口，不能代表这些系统承诺保留期限 |
 
 状态目录选择：
 
@@ -238,7 +241,7 @@ CC_NOTIFY_STATE_DIR
 ## 8. 提交材料的实际限制
 
 - **展示来源范围**：门户读取指定插件目录中的清单和 README。本文件在 `docs/`，作为填写材料使用；仅把完整披露放在这里，不会自动使其显示在目录简介中。
-- **凭据接入方式**：macOS 默认通知不需要凭据；可选网络渠道从本地 JSON 读取用户配置，当前清单没有 `userConfig`。官方提交清单要求凭据使用敏感配置字段。提交时需要如实说明当前文件配置方式，并根据门户对这一接入方式的反馈处理。
+- **凭据接入方式**：macOS 和 Linux 桌面通知无需渠道凭据。可选网络渠道从本地 JSON 读取用户配置，当前清单没有 `userConfig`。官方提交清单要求凭据使用敏感配置字段。提交时需要如实说明当前文件配置方式，并根据门户对这一接入方式的反馈处理。
 - **可审阅性限制**：通知脚本使用 shell 变量、命令替换、动态 `source`，并调用或加载其他脚本。官方清单将此类难以静态跟踪的执行路径列为可能需要人工审阅的情形；本材料不是门户通过结果。
 - **数据保留限制**：完整事件日志默认开启，配置明文保存，日志和限流记录没有固定删除期限。取消排队不等于删除个人数据或撤回消息。
 - **通知效果限制**：后续取消依赖宿主事件及时到达；渠道请求失败被忽略，代码没有交付确认或自动重试保证。

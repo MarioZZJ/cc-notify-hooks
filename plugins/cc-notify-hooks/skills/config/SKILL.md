@@ -1,6 +1,6 @@
 ---
 name: config
-description: 为 cc-notify-hooks 配置通知渠道、凭证和延迟。支持 Claude Code、Codex、dsh 和 Magpie；需要配置推送通知时使用。
+description: 为 cc-notify-hooks 配置通知渠道、凭证和延迟。支持 Claude Code、Codex、Google Antigravity、Reasonix、dsh 和 Magpie。
 ---
 
 # 通知渠道配置向导
@@ -15,11 +15,12 @@ description: 为 cc-notify-hooks 配置通知渠道、凭证和延迟。支持 C
 3. `${CLAUDE_PLUGIN_DATA}/notify.json`（Claude 插件数据目录）
 4. `~/.config/cc-notify-hooks/notify.json`（Magpie 默认配置，也可共享给其他宿主）
 5. `${CODEX_HOME:-~/.codex}/cc-notify-hooks/notify.json`
-6. `${REASONIX_HOME:-~/.reasonix}/cc-notify-hooks/notify.json`
-7. `${DSH_HOME:-~/.dsh}/cc-notify-hooks/notify.json`
-8. `~/.claude/hooks/notify.json`
+6. `${GEMINI_HOME:-~/.gemini}/cc-notify-hooks/notify.json`
+7. `${REASONIX_HOME:-~/.reasonix}/cc-notify-hooks/notify.json`
+8. `${DSH_HOME:-~/.dsh}/cc-notify-hooks/notify.json`
+9. `~/.claude/hooks/notify.json`
 
-只检查已定义且非空的环境变量。已有配置继续写回原路径；新配置优先写入显式指定路径或当前宿主的插件数据目录。Codex、Claude、dsh 的独立安装各自使用其宿主目录中的路径；Magpie 使用公共配置路径。通知凭证不得写入插件安装缓存。
+Google Antigravity 优先查找 `CC_NOTIFY_CONFIG`、`PLUGIN_DATA/notify.json` 和自己的 Gemini 配置路径，再沿用共享顺序。只检查已定义且非空的环境变量。已有配置继续写回原路径；新配置优先写入显式指定路径或当前宿主的持久化插件数据目录。独立安装使用当前宿主的配置路径，Magpie 使用公共配置路径。
 
 ## 渠道信息
 
@@ -28,11 +29,14 @@ description: 为 cc-notify-hooks 配置通知渠道、凭证和延迟。支持 C
 | 渠道 | 默认延迟 | 必填字段 | 说明 |
 |------|---------|---------|------|
 | macos | 3s | 无（零配置） | macOS 系统通知，可选 `sound`（默认 Glass） |
+| linux | 3s | 无凭据 | Linux 桌面通知，依赖 `notify-send` 和用户 D-Bus 桌面通知服务 |
 | telegram | 5s | `bot_token`, `chat_id` | Telegram Bot 推送 |
 | bark | 15s | `key` | Bark 推送，可选 `server`（默认 https://api.day.app） |
 | pushover | 15s | `app_token`, `user_key` | Pushover 推送 |
 | ntfy | 15s | `topic` | ntfy 推送，可选 `server`（默认 https://ntfy.sh） |
 | gotify | 15s | `server`, `app_token` | Gotify 自建推送 |
+
+模板默认启用 `macos` 和 `linux`，均延迟 3 秒并只订阅 `notification`。插件按脚本运行的操作系统分发桌面通知。通过 SSH 在 Linux 上运行时，桌面通知只发往远端主机上该运行用户可访问的桌面会话。没有可用的桌面通知服务时，引导用户选择 Telegram、Bark 等手机渠道。
 
 ### 长通知渠道（异步兜底，分钟级延迟）
 
@@ -63,10 +67,12 @@ description: 为 cc-notify-hooks 配置通知渠道、凭证和延迟。支持 C
 
 `request_user_input` 不支持多选，改为请用户输入渠道名称或逐个询问启用状态，不传入 `multiSelect`。
 
-**关键限制**：AskUserQuestion 每个问题最多 4 个选项（minItems=2, maxItems=4）。有 11 个渠道无法一次列全。
+Google Antigravity 的 `ask_question` 使用字符串数组 `options`，用 `is_multi_select: true` 开启多选，每组渠道可一次展示。可在选项字符串中标示当前状态。
+
+Claude Code 的 `AskUserQuestion` 每个问题接受 2 到 4 个选项，按以下方式分轮。
 
 **应对策略**：
-- 短通知 6 个渠道，分两轮：第一轮 macos/telegram/bark/pushover，第二轮 ntfy/gotify（2 个选项即可）
+- 短通知 7 个渠道，分两轮：第一轮 macos/linux/telegram/bark，第二轮 pushover/ntfy/gotify
 - 长通知 5 个渠道，分两轮：第一轮 wechat/feishu/dingtalk/slack，第二轮 discord（用 2 选项：启用/不启用）
 - 使用 `multiSelect: true`，在 description 中标注 `[当前已启用]` 或 `[当前未启用]` 帮助用户判断
 - 已启用的渠道不会因为用户未选中而自动禁用——只有在用户明确取消选择时才禁用
@@ -84,6 +90,7 @@ description: 为 cc-notify-hooks 配置通知渠道、凭证和延迟。支持 C
 ```
 短通知渠道（即时触达）
   macos      ✅ 已启用   延迟 3s
+  linux      ✅ 已启用   延迟 3s
   telegram   ❌ 未配置
   bark       ❌ 未配置
   pushover   ❌ 未配置
@@ -102,15 +109,16 @@ description: 为 cc-notify-hooks 配置通知渠道、凭证和延迟。支持 C
 
 **第一轮（4 个渠道）**：用 AskUserQuestion（multiSelect=true）让用户选择要启用的短通知渠道。
 
-选项：macos、telegram、bark、pushover。每个选项的 description 中标注当前状态，如：
+选项：macos、linux、telegram、bark。每个选项的 description 中标注当前状态，如：
 - label: "macos", description: "[当前已启用] macOS 系统通知，零配置"
+- label: "linux", description: "[当前已启用] Linux 桌面通知，需要 notify-send 和用户 D-Bus 桌面通知服务"
 - label: "telegram", description: "[当前未启用] Telegram Bot，需要 bot_token 和 chat_id"
 
-**第二轮（2 个渠道）**：ntfy、gotify，同样 multiSelect=true，description 标注状态。
+**第二轮（3 个渠道）**：pushover、ntfy、gotify，同样 multiSelect=true，description 标注状态。
 
 将两轮的选择结果合并。对比现有配置：
 - 新选中的渠道 → 标记为待配置
-- 取消选中的渠道 → 设为 enabled=false（保留凭证）
+- 用户明确要求关闭的渠道 → 设为 enabled=false（保留凭证）
 - 未变化的 → 保持不动
 
 ### 第四步：选择长通知渠道
@@ -124,10 +132,10 @@ description: 为 cc-notify-hooks 配置通知渠道、凭证和延迟。支持 C
 
 ### 第五步：配置渠道凭证（循环）
 
-对所有新启用的或凭证仍为占位值的渠道，逐个引导配置：
+对所有新启用的或凭证仍为占位值的渠道，逐个引导配置。`macos` 和 `linux` 跳过凭据步骤，新建这两项时按模板订阅 `notification`，按需增加 `stop`：
 
 1. 显示该渠道的凭证获取指引（从上方"渠道凭证获取指引"查找）
-2. 用 AskUserQuestion 逐个请求必填字段值。用 preview 展示凭证格式示例。
+2. 逐个说明必填字段及格式示例，用户可直接在本地配置文件中填写敏感凭据。对话中仅展示占位示例和脱敏状态。
 3. 询问延迟时间（显示默认值，提供 2-3 个常用选项 + Other）
 4. 可选：询问是否限制事件类型
 

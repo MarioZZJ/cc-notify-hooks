@@ -15,12 +15,14 @@ set -euo pipefail
 # ============================================================
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CHANNELS_DIR="${SCRIPT_DIR}/channels"
+source "${SCRIPT_DIR}/lib/state_key.sh"
 
 # ============================================================
 #  配置加载（JSON）
 # ============================================================
 CONFIG_FILE=""
 CODEX_HOME_DIR="${CODEX_HOME:-${HOME}/.codex}"
+GEMINI_HOME_DIR="${GEMINI_HOME:-${HOME}/.gemini}"
 REASONIX_HOME_DIR="${REASONIX_HOME:-${HOME}/.reasonix}"
 DSH_HOME_DIR="${DSH_HOME:-${HOME}/.dsh}"
 if [ -n "${CC_NOTIFY_CONFIG:-}" ] && [ -f "${CC_NOTIFY_CONFIG}" ]; then
@@ -33,6 +35,8 @@ elif [ -f "${HOME}/.config/cc-notify-hooks/notify.json" ]; then
     CONFIG_FILE="${HOME}/.config/cc-notify-hooks/notify.json"
 elif [ -f "${CODEX_HOME_DIR}/cc-notify-hooks/notify.json" ]; then
     CONFIG_FILE="${CODEX_HOME_DIR}/cc-notify-hooks/notify.json"
+elif [ -f "${GEMINI_HOME_DIR}/cc-notify-hooks/notify.json" ]; then
+    CONFIG_FILE="${GEMINI_HOME_DIR}/cc-notify-hooks/notify.json"
 elif [ -f "${REASONIX_HOME_DIR}/cc-notify-hooks/notify.json" ]; then
     CONFIG_FILE="${REASONIX_HOME_DIR}/cc-notify-hooks/notify.json"
 elif [ -f "${DSH_HOME_DIR}/cc-notify-hooks/notify.json" ]; then
@@ -41,15 +45,18 @@ elif [ -f "${HOME}/.claude/hooks/notify.json" ]; then
     CONFIG_FILE="${HOME}/.claude/hooks/notify.json"
 fi
 
-# 平台检测
-IS_MACOS=false
-[[ "$(uname -s)" == "Darwin" ]] && IS_MACOS=true
-
-# 无配置文件时：macOS 用户仍可用系统通知，其他平台直接退出
-if [ -z "$CONFIG_FILE" ]; then
-    if ! $IS_MACOS; then
-        exit 0
-    fi
+# 无配置文件时仍可使用当前平台的桌面通知。
+DESKTOP_CHANNEL=""
+case "$(uname -s)" in
+    Darwin) DESKTOP_CHANNEL=macos ;;
+    Linux)
+        if command -v notify-send >/dev/null 2>&1; then
+            DESKTOP_CHANNEL=linux
+        fi
+        ;;
+esac
+if [ -z "$CONFIG_FILE" ] && [ -z "$DESKTOP_CHANNEL" ]; then
+    exit 0
 fi
 
 # 缺少 jq 时安静降级，不能让通知 hook 阻塞 Codex。
@@ -113,16 +120,34 @@ QUESTION_HEADER=$(printf '%s' "$EVENT_DATA" | jq -r '.tool_input.questions[0].he
 QUESTION_TEXT=$(printf '%s' "$EVENT_DATA" | jq -r '.tool_input.questions[0].question // empty' 2>/dev/null || echo "")
 OPTION_LABELS=$(printf '%s' "$EVENT_DATA" | jq -c '
     [(.tool_input.questions[0].options // [])[]?
-        | .label?
+        | if type == "string" then . else .label? end
         | select(type == "string" and length > 0)]
 ' 2>/dev/null || echo '[]')
 [[ "$QUESTION_COUNT" =~ ^[0-9]+$ ]] || QUESTION_COUNT=0
 
-safe_state_key() {
-    local value="${1:-unknown}"
-    value=$(printf '%s' "$value" | LC_ALL=C tr -c '[:alnum:]_.-' '_' | cut -c1-96)
-    printf '%s' "${value:-unknown}"
-}
+# 识别宿主。显式标识优先于环境与日志路径。
+if [ -n "${CC_NOTIFY_AGENT:-}" ]; then
+    case "$CC_NOTIFY_AGENT" in
+        claude) AGENT_NAME="Claude Code" ;;
+        codex) AGENT_NAME="Codex" ;;
+        dsh) AGENT_NAME="dsh" ;;
+        magpie) AGENT_NAME="Magpie" ;;
+        agy|antigravity|google-antigravity) AGENT_NAME="Antigravity" ;;
+        *) AGENT_NAME="$CC_NOTIFY_AGENT" ;;
+    esac
+elif [ -n "${REASONIX_PLUGIN_ROOT:-}" ]; then
+    AGENT_NAME="Reasonix"
+elif [ -n "${DSH_CC_NOTIFY:-}" ]; then
+    AGENT_NAME="dsh"
+elif [[ "$TRANSCRIPT_PATH" == */antigravity/* || "$TRANSCRIPT_PATH" == */antigravity-cli/* || "$TRANSCRIPT_PATH" == */antigravity-ide/* ]]; then
+    AGENT_NAME="Antigravity"
+elif [ "$HOOK_EVENT" = "Notification" ]; then
+    AGENT_NAME="Claude Code"
+elif [[ "$TRANSCRIPT_PATH" == *".claude"* ]]; then
+    AGENT_NAME="Claude Code"
+else
+    AGENT_NAME="Codex"
+fi
 
 SESSION_SCOPE="${SESSION_ID:-${TURN_ID:-unknown}}"
 SESSION_KEY=$(safe_state_key "$SESSION_SCOPE")
@@ -130,6 +155,10 @@ EVENT_KIND_KEY=$(safe_state_key "$EVENT_KIND")
 TOOL_USE_KEY=$(safe_state_key "${TOOL_USE_ID:-no-call}")
 
 NOW=$(date +%s)
+AGY_QUESTION=false
+if [ "$AGENT_NAME" = "Antigravity" ] && [ "$EVENT_KIND" = "user_input" ]; then
+    AGY_QUESTION=true
+fi
 
 if [ "${CC_NOTIFY_RENDER_ONLY:-}" != "1" ]; then
     # ============================================================
@@ -154,44 +183,29 @@ if [ "${CC_NOTIFY_RENDER_ONLY:-}" != "1" ]; then
     # 防重复：状态按 session + event kind 隔离。
     # request_user_input 用 tool_use_id 精确去重，不吞掉紧接着出现的新问题。
     RATE_FILE="${STATE_DIR}/last_${SESSION_KEY}_${EVENT_KIND_KEY}"
-    if [ -f "$RATE_FILE" ]; then
-        LAST=0
-        LAST_TOOL_USE_KEY=""
-        IFS=$'\t' read -r LAST LAST_TOOL_USE_KEY < "$RATE_FILE" || true
-        [[ "$LAST" =~ ^[0-9]+$ ]] || LAST=0
+    if $AGY_QUESTION && [ -n "$TOOL_USE_ID" ]; then
+        # Record each call ID atomically, including retries interleaved with other questions.
+        (set -o noclobber; printf '%s\n' "$NOW" > "${RATE_FILE}_${TOOL_USE_KEY}") 2>/dev/null || exit 0
+    else
+        if [ -f "$RATE_FILE" ]; then
+            LAST=0
+            LAST_TOOL_USE_KEY=""
+            IFS=$'\t' read -r LAST LAST_TOOL_USE_KEY < "$RATE_FILE" || true
+            [[ "$LAST" =~ ^[0-9]+$ ]] || LAST=0
 
-        if { [ "$EVENT_KIND" = "user_input" ] || [ "$EVENT_KIND" = "permission" ]; } && [ -n "$TOOL_USE_ID" ]; then
-            [ "$LAST_TOOL_USE_KEY" = "$TOOL_USE_KEY" ] && exit 0
-        elif [ $((NOW - LAST)) -lt "$RATE_LIMIT" ]; then
-            exit 0
+            if { [ "$EVENT_KIND" = "user_input" ] || [ "$EVENT_KIND" = "permission" ]; } && [ -n "$TOOL_USE_ID" ]; then
+                [ "$LAST_TOOL_USE_KEY" = "$TOOL_USE_KEY" ] && exit 0
+            elif [ $((NOW - LAST)) -lt "$RATE_LIMIT" ]; then
+                exit 0
+            fi
         fi
+        printf '%s\t%s\n' "$NOW" "$TOOL_USE_KEY" > "$RATE_FILE"
     fi
-    printf '%s\t%s\n' "$NOW" "$TOOL_USE_KEY" > "$RATE_FILE"
 fi
 
 # ============================================================
 #  构造通知内容
 # ============================================================
-if [ -n "${CC_NOTIFY_AGENT:-}" ]; then
-    case "$CC_NOTIFY_AGENT" in
-        claude) AGENT_NAME="Claude Code" ;;
-        codex) AGENT_NAME="Codex" ;;
-        dsh) AGENT_NAME="dsh" ;;
-        magpie) AGENT_NAME="Magpie" ;;
-        *) AGENT_NAME="$CC_NOTIFY_AGENT" ;;
-    esac
-elif [ -n "${REASONIX_PLUGIN_ROOT:-}" ]; then
-    AGENT_NAME="Reasonix"
-elif [ -n "${DSH_CC_NOTIFY:-}" ]; then
-    AGENT_NAME="dsh"
-elif [ "$HOOK_EVENT" = "Notification" ]; then
-    AGENT_NAME="Claude Code"
-elif [[ "${TRANSCRIPT_PATH:-}" == *".claude"* ]]; then
-    AGENT_NAME="Claude Code"
-else
-    AGENT_NAME="Codex"
-fi
-
 first_line() {
     printf '%s' "$1" | awk 'NF {print; exit}'
 }
@@ -325,10 +339,10 @@ fi
 # ============================================================
 #  创建 pending 标记
 # ============================================================
-if [ "${CC_NOTIFY_AGENT:-}" = "dsh" ] &&
-   { [ "$EVENT_KIND" = "permission" ] || [ "$EVENT_KIND" = "user_input" ]; }; then
-    # dsh 可以同时等待多个审批，保留其他请求的通知。
-    rm -f "${STATE_DIR}/pending_${SESSION_KEY}_${EVENT_KIND_KEY}_${TOOL_USE_KEY}_"* 2>/dev/null || true
+if $AGY_QUESTION || { [ "${CC_NOTIFY_AGENT:-}" = "dsh" ] &&
+   { [ "$EVENT_KIND" = "permission" ] || [ "$EVENT_KIND" = "user_input" ]; }; }; then
+    # 保留其他尚未回答的请求，清理同一次调用遗留的通知。
+    clear_pending_call "${STATE_DIR}/pending_${SESSION_KEY}_${EVENT_KIND_KEY}_${TOOL_USE_KEY}_" 2>/dev/null || true
 else
     rm -f "${STATE_DIR}/pending_${SESSION_KEY}_"* 2>/dev/null || true
 fi
@@ -339,10 +353,10 @@ echo "$EVENT_KIND" > "$PENDING_FILE"
 #  构建发送队列并执行
 # ============================================================
 build_queue() {
-    # 无配置文件时，macOS fallback
+    # 无配置文件时只为 notification 使用桌面渠道。
     if [ -z "$CONFIG_FILE" ]; then
-        if $IS_MACOS && [ "$EVENT_TYPE" = "notification" ]; then
-            echo "macos 3"
+        if [ "$EVENT_TYPE" = "notification" ]; then
+            printf '%s 3\n' "$DESKTOP_CHANNEL"
         fi
         return
     fi
@@ -355,6 +369,10 @@ build_queue() {
     ' "$CONFIG_FILE" | while read -r ch_name ch_delay; do
         # 检查 channel 脚本存在
         [ -f "${CHANNELS_DIR}/${ch_name}.sh" ] || continue
+
+        case "$ch_name" in
+            macos|linux) [ "$ch_name" = "$DESKTOP_CHANNEL" ] || continue ;;
+        esac
 
         # 检查 events 过滤
         local ch_events
@@ -372,32 +390,20 @@ QUEUE=$(build_queue)
 # 无可用 channel 时退出
 [ -z "$QUEUE" ] && exit 0
 
-# 后台子 shell 执行 pipeline
-(
-    elapsed=0
+# Enter the new session before forking the sender, so the hook can return only
+# once the sender is outside the host's process group. Close all standard streams.
+launcher=()
+if command -v setsid >/dev/null 2>&1; then
+    launcher=(setsid)
+elif command -v perl >/dev/null 2>&1; then
+    launcher=(perl -MPOSIX -e 'my $sid = POSIX::setsid(); defined($sid) && $sid >= 0 or die $!; exec @ARGV or die $!' --)
+elif command -v python3 >/dev/null 2>&1; then
+    launcher=(python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])')
+fi
 
-    echo "$QUEUE" | while read -r ch_name ch_delay; do
-        # 计算需要等待的时间
-        wait_time=$((ch_delay - elapsed))
-        if [ "$wait_time" -gt 0 ]; then
-            sleep "$wait_time"
-            elapsed=$ch_delay
-        fi
-
-        # 延迟为 0 或多个渠道延迟相同时，也在每次发送前检查取消状态。
-        if [ ! -f "$PENDING_FILE" ]; then
-            exit 0
-        fi
-
-        # 加载并调用 channel
-        source "${CHANNELS_DIR}/${ch_name}.sh"
-        ch_config=$(jq -c ".channels.\"${ch_name}\"" "$CONFIG_FILE" 2>/dev/null || echo "{}")
-        "send_${ch_name}" "$TITLE" "$BODY" "$ch_config" "$EVENT_JSON" || true
-    done
-
-    rm -f "$PENDING_FILE"
-
-) </dev/null >/dev/null 2>&1 &
-disown
+CC_NOTIFY_QUEUE_EVENT="$EVENT_JSON" \
+    "${launcher[@]}" bash -c 'bash "$@" &' _ "${SCRIPT_DIR}/lib/send_queue.sh" \
+    "$CHANNELS_DIR" "$CONFIG_FILE" "$PENDING_FILE" "$QUEUE" \
+    </dev/null >/dev/null 2>&1 || rm -f "$PENDING_FILE"
 
 exit 0

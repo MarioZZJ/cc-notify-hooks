@@ -1,0 +1,21 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "cc-notify-hooks",
+  "displayName": "cc-notify-hooks",
+  "version": "2.6.0",
+  "description": "Tiered notifications for Antigravity questions, completed turns, and execution errors.",
+  "logo": "assets/icon.png",
+  "author": {
+    "name": "MarioZZJ",
+    "url": "https://github.com/MarioZZJ"
+  },
+  "homepage": "https://github.com/MarioZZJ/cc-notify-hooks",
+  "repository": "https://github.com/MarioZZJ/cc-notify-hooks",
+  "license": "MIT",
+  "keywords": ["notifications", "hooks", "bark", "telegram", "feishu", "discord"],
+  "suggestedPrompts": [
+    "帮我配置通知渠道和发送延迟。",
+    "为已启用的渠道开启 stop 回合完成提醒。",
+    "查看各通知渠道的启用状态和发送延迟。"
+  ]
+}

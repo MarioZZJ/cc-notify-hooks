@@ -1,244 +1,309 @@
 /**
- * dsh-notify-hooks plugin unit test (no external dependencies).
- *
- * Installs stub bash scripts into a temp "scriptsDir", drives the plugin's
- * `apply()` with a mocked cordis ctx, and asserts that each harness
- * interception point spawns the right cc-notify-hooks script with the right
- * payload, environment, and (for waterfalls) always delegates via next().
- *
+ * Drive the dsh plugin with a mock Cordis context and capture-only shell scripts.
  * Run: node plugins/cc-notify-hooks/dsh-plugin/test/plugin.test.mjs
  */
 
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { basename, join } from 'node:path'
+import test from 'node:test'
 
-const PLUGIN_URL = pathToFileURL(new URL('../index.js', import.meta.url).pathname).href
-const { name, apply } = await import(PLUGIN_URL)
+import { apply, inject, name } from '../index.js'
 
-const results = []
-function pass(label) {
-  results.push({ ok: true })
-  console.log(`PASS  ${label}`)
-}
-function fail(label, detail = '') {
-  results.push({ ok: false })
-  console.log(`FAIL  ${label}${detail ? `  (${detail})` : ''}`)
-}
-
-// ---- stub scripts that capture their invocation ---------------------------
-const tmp = mkdtempSync(join(tmpdir(), 'dsh-notify-hooks-test-'))
-const scriptsDir = join(tmp, 'scripts')
-const captureDir = join(tmp, 'capture')
-mkdirSync(scriptsDir)
-mkdirSync(captureDir)
-
-function stubScript(scriptName) {
-  // Each stub records: argv, stdin payload, and the interesting env vars.
-  const path = join(scriptsDir, scriptName)
-  const logPath = join(captureDir, `${scriptName}.log`)
-  writeFileSync(path, `#!/usr/bin/env bash
+const stub = `#!/usr/bin/env bash
 payload=$(cat)
-{
-  echo "argv=$*"
-  echo "payload=$payload"
-  echo "agent=$CC_NOTIFY_AGENT"
-  echo "dshenv=$DSH_CC_NOTIFY"
-  echo "state=$CC_NOTIFY_STATE_DIR"
-  echo "config=$CC_NOTIFY_CONFIG"
-} > "${logPath}"
-`, { mode: 0o755 })
-  return path
-}
-stubScript('notify.sh')
-stubScript('clear_pending.sh')
-stubScript('pre_tool_use.sh')
+argv=
+if (( $# )); then
+  printf -v argv '\\t%s' "$@"
+fi
+printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s%s\\n' "$0" "$payload" "$CC_NOTIFY_AGENT" "$DSH_CC_NOTIFY" "$CC_NOTIFY_STATE_DIR" "$CC_NOTIFY_CONFIG" "$argv" >> "$(dirname "$0")/calls.log"
+`
 
-// ---- fake cordis ctx ------------------------------------------------------
-const listeners = new Map()
-const ctx = {
-  logger: { info() {}, warn() {} },
-  on(event, cb) {
-    const list = listeners.get(event) ?? []
-    list.push(cb)
-    listeners.set(event, list)
-  },
-}
-function fire(event, ...args) {
-  for (const cb of listeners.get(event) ?? []) cb(...args)
-}
-/**
- * Drive a waterfall: the last argument is the value `next()` resolves to;
- * any middle arguments are forwarded between the payload and `next`.
- */
-async function fireWaterfall(event, payload, ...rest) {
-  const nextValue = rest.pop()
-  const outs = []
-  for (const cb of listeners.get(event) ?? []) {
-    outs.push(await cb(payload, ...rest, async () => nextValue))
+const session = { header: { id: 'session-1', cwd: '/project/initial' } }
+const agent = { session }
+const workingDirectory = '/project/current'
+const target = { session_id: session.header.id, cwd: workingDirectory }
+const questions = [{
+  id: 'scope',
+  header: '范围',
+  question: '修复哪些？',
+  options: [{ label: '全部' }, { label: '仅测试' }],
+}]
+const answer = { answers: [{ id: 'scope', selected: ['全部'] }] }
+
+function createHarness(t) {
+  const scriptsDir = mkdtempSync(join(tmpdir(), 'dsh-notify-hooks-test-'))
+  const log = join(scriptsDir, 'calls.log')
+  const stateDir = join(scriptsDir, 'state')
+  const configFile = join(scriptsDir, 'notify.json')
+  const listeners = new Map()
+  let cleanup
+  let teardown
+
+  function dispose() {
+    return (teardown ??= cleanup?.())
   }
-  return outs
-}
 
-apply(ctx, { scriptsDir, stateDir: join(tmp, 'state') })
+  t.after(async () => {
+    try {
+      await dispose()
+    } finally {
+      rmSync(scriptsDir, { recursive: true, force: true })
+    }
+  })
 
-const capture = (script) => readFileSync(join(captureDir, `${script}.log`), 'utf8')
-const payloadOf = (script) => {
-  const m = capture(script).match(/^payload=(.*)$/m)
-  return m ? JSON.parse(m[1]) : null
-}
-const envOf = (script) => {
-  const text = capture(script)
+  writeFileSync(log, '')
+  writeFileSync(configFile, JSON.stringify({ channels: {} }))
+  for (const script of ['notify.sh', 'clear_pending.sh', 'pre_tool_use.sh']) {
+    writeFileSync(join(scriptsDir, script), stub)
+  }
+
+  apply({
+    workingDirectory: new Map([[session, workingDirectory]]),
+    on(event, listener) {
+      assert.ok(!listeners.has(event), `duplicate listener for ${event}`)
+      listeners.set(event, listener)
+    },
+    effect(setup) {
+      cleanup = setup()
+    },
+  }, { scriptsDir, stateDir, configFile })
+  assert.equal(typeof cleanup, 'function', 'registers plugin teardown')
+
+  function emit(event, ...args) {
+    const listener = listeners.get(event)
+    assert.ok(listener, `missing listener for ${event}`)
+    return listener(...args)
+  }
+
+  function readCalls() {
+    return readFileSync(log, 'utf8').split('\n').slice(0, -1).map((line) => {
+      const [script, payload, agentName, dsh, state, config, ...args] = line.split('\t')
+      assert.deepEqual({ agentName, dsh, state, config }, {
+        agentName: 'dsh', dsh: '1', state: stateDir, config: configFile,
+      })
+      return { script: basename(script), args, payload: JSON.parse(payload) }
+    })
+  }
+
+  function waitForCalls(count) {
+    return new Promise((resolve, reject) => {
+      const watcher = watch(log, check)
+      const timeout = setTimeout(() => finish(new Error(`Timed out waiting for ${count} script calls`)), 5000)
+      watcher.on('error', finish)
+
+      function finish(error) {
+        clearTimeout(timeout)
+        watcher.close()
+        if (error) reject(error)
+        else resolve()
+      }
+
+      function check() {
+        try {
+          if (readCalls().length >= count) finish()
+        } catch (error) {
+          finish(error)
+        }
+      }
+
+      check()
+    })
+  }
+
   return {
-    agent: text.match(/^agent=(.*)$/m)?.[1] ?? '',
-    dshenv: text.match(/^dshenv=(.*)$/m)?.[1] ?? '',
-    state: text.match(/^state=(.*)$/m)?.[1] ?? '',
-    config: text.match(/^config=(.*)$/m)?.[1] ?? '',
+    emit,
+    sessionEvent: (type, data, source = session) => emit('session/event', source, { type, data }),
+    request: (fields, next) => emit('user-questions/request', { agent, questions, ...fields }, next),
+    waitForCalls,
+    assertCalls: (expected) => assert.deepEqual(readCalls(), expected),
+    dispose,
   }
 }
-const waitTick = () => new Promise((resolve) => setTimeout(resolve, 100))
 
-// ---- 1. approval/request → notify.sh notification + always delegates -------
-{
-  const req = {
-    agent: { session: { header: { id: 'session-1', cwd: '/tmp/proj' } } },
-    toolName: 'bash',
-    callId: 'call-1',
-    reason: 'run rm -rf /',
-    signal: null,
-  }
-  const outcome = await fireWaterfall('approval/request', req, 'allowed-once')
-  await waitTick()
-  const payload = payloadOf('notify.sh')
-  const env = envOf('notify.sh')
-  const ok =
-    outcome.length === 1 && outcome[0] === 'allowed-once' &&
-    payload?.hook_event_name === 'Notification' &&
-    payload?.notification_type === 'permission_prompt' &&
-    payload?.message === 'run rm -rf /' &&
-    payload?.tool_name === 'bash' &&
-    payload?.session_id === 'session-1' &&
-    payload?.cwd === '/tmp/proj' &&
-    env.dshenv === '1' && env.state === join(tmp, 'state')
-  ok
-    ? pass('approval/request spawns notify.sh notification and delegates next()')
-    : fail('approval/request', JSON.stringify({ payload, env, outcome }))
+function notification(args, fields) {
+  return { script: 'notify.sh', args, payload: { ...target, ...fields } }
 }
 
-// ---- 2. agent/turn-stopping → notify.sh stop with tracked assistant text ---
-{
-  fire('session/event', { id: 'session-1' }, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '任务完成。' }, { type: 'reasoning', text: 'ignored' }] } } })
-  fire('agent/turn-stopping', { agent: { session: { header: { id: 'session-1', cwd: '/tmp/proj' } } }, turn: 3, signal: null })
-  await waitTick()
-  const payload = payloadOf('notify.sh')
-  const ok =
-    payload?.hook_event_name === 'Stop' &&
-    payload?.last_assistant_message === '任务完成。' &&
-    payload?.session_id === 'session-1' &&
-    capture('notify.sh').includes('argv=stop')
-  ok
-    ? pass('agent/turn-stopping spawns notify.sh stop with tracked last_assistant_message')
-    : fail('agent/turn-stopping', JSON.stringify(payload))
+function clear(...args) {
+  return { script: 'clear_pending.sh', args, payload: target }
 }
 
-// ---- 3. agent/pre-step → clear_pending.sh + delegates ----------------------
-{
-  const outcome = await fireWaterfall('agent/pre-step', {
-    agent: { session: { header: { id: 'session-1', cwd: '/tmp/proj' } } },
-    messages: [{ content: [{ type: 'text', text: '继续' }] }],
-    turn: 4, step: 1, signal: null,
-  }, { kind: 'enter', messages: [] })
-  await waitTick()
-  const payload = payloadOf('clear_pending.sh')
-  const ok =
-    outcome.length === 1 && outcome[0]?.kind === 'enter' &&
-    payload?.hook_event_name === 'UserPromptSubmit' &&
-    payload?.prompt === '继续'
-  ok
-    ? pass('agent/pre-step spawns clear_pending.sh and delegates next()')
-    : fail('agent/pre-step', JSON.stringify({ payload, outcome }))
-}
+test('exports the plugin name and workingDirectory injection', () => {
+  assert.equal(name, 'dsh-notify-hooks')
+  assert.ok(inject.includes('workingDirectory'))
+})
 
-// ---- 4. tools/pre-execute ask_user_question → pre_tool_use.sh --------------
-{
-  const exec = {
-    name: 'ask_user_question',
-    arguments: { questions: [{ header: '范围', question: '修复哪些？', options: [{ label: '全部' }] }] },
-    callId: 'call-ask',
-    agent: { session: { header: { id: 'session-1', cwd: '/tmp/proj' } } },
-  }
-  const outcome = await fireWaterfall('tools/pre-execute', exec, { kind: 'allow' })
-  await waitTick()
-  const payload = payloadOf('pre_tool_use.sh')
-  const ok =
-    outcome.length === 1 && outcome[0]?.kind === 'allow' &&
-    payload?.hook_event_name === 'PreToolUse' &&
-    payload?.tool_name === 'request_user_input' &&
-    payload?.tool_input?.questions?.[0]?.header === '范围' &&
-    payload?.tool_use_id === 'call-ask'
-  ok
-    ? pass('tools/pre-execute rewrites ask_user_question and delegates next()')
-    : fail('tools/pre-execute', JSON.stringify(payload))
-}
-
-// ---- 5. tools/pre-execute ordinary tool keeps its name ---------------------
-{
-  const exec = {
-    name: 'bash',
-    arguments: { command: 'true' },
+test('approval audit events queue and cancel by request id and suppress duplicate approval cards', async (t) => {
+  const dsh = createHarness(t)
+  dsh.sessionEvent('approval/asked', {
+    id: 'approval-1',
     callId: 'call-bash',
-    agent: { session: { header: { id: 'session-1', cwd: '/tmp/proj' } } },
+    toolName: 'bash',
+    reason: 'Run build',
+  })
+  const approvalQuestions = [{
+    id: 'approval',
+    question: 'Run build?',
+    options: [{ label: 'Allow' }, { label: 'Deny' }],
+    intent: { kind: 'approval', approve: 'Allow', reject: 'Deny' },
+  }]
+  const approvalAnswer = { answers: [{ id: 'approval', selected: ['Allow'] }] }
+  assert.equal(await dsh.request({ questions: approvalQuestions }, async () => approvalAnswer), approvalAnswer)
+  dsh.sessionEvent('approval/decided', { id: 'approval-1', outcome: 'allowed-once' })
+  await dsh.dispose()
+
+  dsh.assertCalls([
+    notification(['notification', 'permission'], {
+      hook_event_name: 'PermissionRequest',
+      tool_use_id: 'approval-1',
+      tool_name: 'bash',
+      message: 'Run build',
+    }),
+    clear('permission', 'approval-1'),
+    clear(),
+  ])
+})
+
+test('completed turns notify with the current assistant text and ordinary tool calls are ignored', async (t) => {
+  const dsh = createHarness(t)
+  dsh.sessionEvent('turn/start', { turn: 3 })
+  dsh.sessionEvent('tool/call', {
+    turn: 3, step: 1, name: 'bash', callId: 'call-bash', arguments: '{"command":"true"}',
+  })
+  dsh.sessionEvent('assistant/message', { message: { content: [
+    { type: 'text', text: '任务' },
+    { type: 'reasoning', text: 'ignored' },
+    { type: 'text', text: '完成。' },
+  ] } })
+  dsh.sessionEvent('turn/end', { turn: 3, reason: { kind: 'completed' } })
+  dsh.sessionEvent('turn/start', { turn: 4 })
+  dsh.sessionEvent('turn/end', { turn: 4, reason: { kind: 'completed' } })
+  await dsh.dispose()
+
+  dsh.assertCalls([
+    clear(),
+    notification(['stop'], { hook_event_name: 'Stop', turn_id: '3', last_assistant_message: '任务完成。' }),
+    clear(),
+    notification(['stop'], { hook_event_name: 'Stop', turn_id: '4', last_assistant_message: '' }),
+    clear(),
+  ])
+})
+
+test('failed turns notify as failures and an aborted turn clears pending notifications', async (t) => {
+  const dsh = createHarness(t)
+  const failures = [
+    [{ kind: 'error', error: { code: 'UNKNOWN', message: 'Build failed' } }, 'Build failed'],
+    [{ kind: 'max-tokens' }, 'dsh 回合达到输出 token 上限'],
+    [{ kind: 'blocked' }, 'dsh 回合未正常完成'],
+  ]
+  const expected = []
+  for (const [reason, message] of failures) {
+    const turn = expected.length + 1
+    dsh.sessionEvent('turn/end', { turn, reason })
+    expected.push(notification(['notification', 'error'], {
+      hook_event_name: 'StopFailure', turn_id: String(turn), message,
+    }))
   }
-  await fireWaterfall('tools/pre-execute', exec, { kind: 'allow' })
-  await waitTick()
-  const payload = payloadOf('pre_tool_use.sh')
-  payload?.tool_name === 'bash'
-    ? pass('tools/pre-execute keeps ordinary tool names')
-    : fail('tools/pre-execute ordinary', JSON.stringify(payload))
-}
+  dsh.sessionEvent('turn/end', { turn: 4, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  await dsh.dispose()
 
-// ---- 6. tools/post-execute ask_user_question → clear_pending.sh user_input --
-{
-  const exec = {
-    name: 'ask_user_question',
-    callId: 'call-ask',
-    agent: { session: { header: { id: 'session-1', cwd: '/tmp/proj' } } },
+  dsh.assertCalls([...expected, clear(), clear()])
+})
+
+test('questions notify while awaiting the answer and cancel by call id after resolution', async (t) => {
+  const dsh = createHarness(t)
+  const expected = notification(['notification', 'user_input'], {
+    hook_event_name: 'UserQuestion',
+    tool_use_id: 'call-ask',
+    tool_name: 'ask_user_question',
+    tool_input: { questions },
+  })
+  let delegated = 0
+  const result = await dsh.request({ wait: { callId: 'call-ask' } }, async () => {
+    delegated++
+    await dsh.waitForCalls(1)
+    dsh.assertCalls([expected])
+    return answer
+  })
+  assert.equal(result, answer)
+  assert.equal(delegated, 1)
+  await dsh.dispose()
+
+  dsh.assertCalls([expected, clear('user_input', 'call-ask'), clear()])
+})
+
+test('question cancellation propagates and clears the pending notification', async (t) => {
+  const dsh = createHarness(t)
+  const controller = new AbortController()
+  const cancelled = new Error('Question cancelled')
+  await assert.rejects(dsh.request({
+    wait: { callId: 'call-cancelled' }, signal: controller.signal,
+  }, async () => {
+    controller.abort(cancelled)
+    throw cancelled
+  }), (error) => error === cancelled)
+  await dsh.dispose()
+
+  dsh.assertCalls([
+    notification(['notification', 'user_input'], {
+      hook_event_name: 'UserQuestion',
+      tool_use_id: 'call-cancelled',
+      tool_name: 'ask_user_question',
+      tool_input: { questions },
+    }),
+    clear('user_input', 'call-cancelled'),
+    clear(),
+  ])
+})
+
+test('inbox input, turn start and agent disposal each clear pending notifications', async (t) => {
+  const dsh = createHarness(t)
+  const fallbackAgent = { session: { header: { id: 'other-session', cwd: '/project/other' } } }
+  const fallbackClear = {
+    ...clear(),
+    payload: { session_id: 'other-session', cwd: '/project/other' },
   }
-  const outcome = await fireWaterfall('tools/post-execute', exec, { kind: 'accept' }, { kind: 'accept' })
-  await waitTick()
-  const payload = payloadOf('clear_pending.sh')
-  const ok =
-    outcome.length === 1 && outcome[0]?.kind === 'accept' &&
-    payload?.hook_event_name === 'PostToolUse' &&
-    payload?.tool_name === 'request_user_input' &&
-    capture('clear_pending.sh').includes('argv=user_input')
-  ok
-    ? pass('tools/post-execute clears user_input pending after question tool')
-    : fail('tools/post-execute', JSON.stringify({ payload, outcome }))
-}
 
-// ---- 7. missing scriptsDir disables the plugin gracefully ------------------
-{
-  const warnCalls = []
-  const disabled = {
-    logger: { info() {}, warn(msg) { warnCalls.push(msg) } },
-    on() {},
-  }
-  apply(disabled, {})
-  const ok = warnCalls.length === 1 && warnCalls[0].includes('scriptsDir')
-  ok
-    ? pass('missing scriptsDir disables plugin with a warning')
-    : fail('missing scriptsDir', JSON.stringify(warnCalls))
-}
+  dsh.emit('agent/inbox/inserted', {
+    agent: fallbackAgent, message: { role: 'user', content: [{ type: 'text', text: '继续' }] },
+  })
+  await dsh.waitForCalls(1)
+  dsh.assertCalls([fallbackClear])
 
-// ---- 8. plugin meta --------------------------------------------------------
-name === 'dsh-notify-hooks'
-  ? pass('plugin name is dsh-notify-hooks')
-  : fail('plugin name', name)
+  dsh.sessionEvent('turn/start', { turn: 1 }, fallbackAgent.session)
+  await dsh.waitForCalls(2)
+  dsh.assertCalls([fallbackClear, fallbackClear])
 
-rmSync(tmp, { recursive: true, force: true })
+  dsh.emit('agent/disposed', { agent: fallbackAgent })
+  await dsh.waitForCalls(3)
+  dsh.assertCalls([fallbackClear, fallbackClear, fallbackClear])
+})
 
-const failed = results.filter((r) => !r.ok).length
-console.log(`\n${results.length - failed}/${results.length} passed`)
-process.exit(failed === 0 ? 0 : 1)
+test('skips subagent notifications and delegates already-aborted questions', async (t) => {
+  const dsh = createHarness(t)
+  const subagent = { session: { header: { id: 'child', cwd: '/project/child', origin: 'subagent' } } }
+  dsh.sessionEvent('turn/end', { turn: 1, reason: { kind: 'completed' } }, subagent.session)
+  assert.equal(await dsh.request({ agent: subagent }, async () => answer), answer)
+  assert.equal(await dsh.request({ signal: AbortSignal.abort() }, async () => answer), answer)
+  await dsh.dispose()
+
+  dsh.assertCalls([])
+})
+
+test('plugin teardown waits for queued work and clears pending notifications', async (t) => {
+  const dsh = createHarness(t)
+  dsh.sessionEvent('approval/asked', { id: 'approval-open', toolName: 'bash' })
+  await dsh.dispose()
+
+  dsh.assertCalls([
+    notification(['notification', 'permission'], {
+      hook_event_name: 'PermissionRequest',
+      tool_use_id: 'approval-open',
+      tool_name: 'bash',
+      message: 'dsh 正在等待授权',
+    }),
+    clear(),
+  ])
+})

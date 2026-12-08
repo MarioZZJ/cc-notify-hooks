@@ -6,7 +6,7 @@
 
 ## 依赖
 
-执行通知脚本的环境需要 Bash、`jq` 和 `curl`。macOS 原生通知通过系统的 `osascript` 发送。
+执行通知脚本的环境需要 Bash、`jq` 和 `curl`。macOS 桌面通知使用系统自带的 `osascript`。Linux 桌面通知需要 `notify-send` 和脚本运行用户可访问的 D-Bus 桌面通知服务。
 
 ```bash
 # macOS
@@ -14,9 +14,12 @@ brew install jq
 
 # Debian / Ubuntu
 sudo apt install jq curl
+
+# Debian / Ubuntu，使用 Linux 桌面渠道时安装
+sudo apt install libnotify-bin
 ```
 
-发送脚本运行在 Agent 或网关所在的环境。远程环境可配置手机推送与工作群消息；macOS 原生通知显示在运行该脚本的 Mac 上。
+桌面通知由实际运行脚本的操作系统分发，显示在该主机的桌面上。通过 SSH 在 Linux 运行脚本时，只能通知远端主机上该用户可访问的桌面会话。无桌面通知服务的 Linux 主机可配置 Telegram、Bark 等手机渠道。
 
 ## Claude Code
 
@@ -99,6 +102,48 @@ codex plugin marketplace upgrade cc-notify-hooks
 
 hook 命令以当前会话 `cwd` 执行。插件使用 `PLUGIN_ROOT` 定位脚本、`PLUGIN_DATA` 保存配置与状态，因此支持自定义 `CODEX_HOME`。开发时不要将 hook 路径写成相对于会话的 `./scripts/...`，也不要把用户凭据写入插件缓存。
 
+## Google Antigravity
+
+Antigravity App、CLI（`agy`）、IDE 和编辑器扩展共享同机同一用户的全局插件。请在实际运行 Antigravity 的本机或 SSH 主机上安装。
+
+### 使用 agy 安装
+
+使用 `agy` 1.5.13 或更新版本，可从 GitHub 的插件子目录安装：
+
+```bash
+agy plugin install https://github.com/MarioZZJ/cc-notify-hooks/tree/main/plugins/cc-notify-hooks
+```
+
+已有本地克隆时，可在仓库根目录执行 `agy plugin install ./plugins/cc-notify-hooks`。用 `agy plugin list` 确认 `cc-notify-hooks` 已注册并启用。同一用户的 App 与 CLI 自动同步，IDE 与扩展从同一配置目录发现插件。
+
+### 使用仓库安装器
+
+```bash
+git clone https://github.com/MarioZZJ/cc-notify-hooks.git
+cd cc-notify-hooks
+bash install.sh agy
+```
+
+安装器在可用时调用 `agy plugin install`。Linux 和 macOS 上仅安装 App 或 IDE 且 `PATH` 中没有 `agy` 时，安装器将插件部署到 `${GEMINI_CONFIG_DIR:-${GEMINI_HOME:-~/.gemini}/config}/plugins/cc-notify-hooks`，由宿主发现并启用。打开宿主的插件列表确认加载状态。
+
+### 配置与验证
+
+可使用插件的 `config` 技能，或手动编辑 `notify.json`。未指定 `CC_NOTIFY_CONFIG` 时，Antigravity 优先使用现有的 `${PLUGIN_DATA}/notify.json`，其次使用 `${GEMINI_HOME:-~/.gemini}/cc-notify-hooks/notify.json`。仓库安装器仅在目标配置文件不存在时创建模板。直接用 `agy` 安装后，如需新建配置，可从[配置模板](../plugins/cc-notify-hooks/config/notify.example.json)复制一份到上述用户配置目录。在本地配置文件中填写渠道凭据。
+
+给需要接收结构化提问或异常的渠道订阅 `notification`，给需要接收正常回合完成提醒的渠道订阅 `stop`。权限等待与 Remote Agents 的适用范围见[兼容性说明](compatibility.md#google-antigravity)。
+
+从本地仓库运行 `agy plugin validate ./plugins/cc-notify-hooks` 时，校验器会提示 `hooks/hooks.json` 属于 Claude Code。Antigravity 的事件定义位于插件根目录的 `hooks.json`。
+
+### 更新与卸载
+
+更新时，使用原来源的安装命令重新安装。从本地仓库安装时，先更新仓库，再运行对应命令或 `bash install.sh agy`。如果宿主要求先卸载，先保留正在使用的 `notify.json`，再卸载并重新安装。
+
+```bash
+agy plugin uninstall cc-notify-hooks
+```
+
+仅使用桌面端时，可在宿主的插件管理界面卸载。若安装器直接部署了全局目录，也可移除上述 `plugins/cc-notify-hooks` 目录。需要重装时，保留单独存放的用户配置。
+
 ## DeepSeek Harness
 
 DeepSeek Harness 的命令为 `dsh`，插件包名为 `dsh-notify-hooks`。使用 0.2.2-rc.3 或更新的兼容版本。
@@ -131,7 +176,7 @@ bash install.sh dsh desktop
 https://mariozzj.github.io/cc-notify-hooks/dsh-index.json
 ```
 
-选择 `dsh-notify-hooks`。当前索引固定到 v2.5.0 的发布提交，包目录为 `plugins/cc-notify-hooks`，具体来源见 [dsh-index.json](dsh-index.json)。
+选择 `dsh-notify-hooks`，再选所需版本。可用版本及对应的发布来源见[索引](https://mariozzj.github.io/cc-notify-hooks/dsh-index.json)。
 
 ### 自定义配置位置
 
@@ -184,6 +229,17 @@ magpie plugin options "<插件名或来源>" '{"configPath":"/absolute/path/noti
 
 本插件通过本地 JSON 配置渠道、延迟和摘要。Magpie 社区的 [Notify](https://github.com/magpie-community/plugins/tree/main/packages/notify) 提供另一套通知能力；任务时长筛选、账号掉线提醒和内嵌配置页面等差异可参考[兼容性资料](compatibility.md#magpie)及对方项目说明。
 
+## Reasonix
+
+在本地克隆的仓库根目录运行 `bash install.sh reasonix`。安装器交互配置通知渠道，并以链接方式注册 `plugins/cc-notify-hooks`，安装后请保留仓库目录。已有通知配置时，可直接编辑 `${REASONIX_HOME:-~/.reasonix}/cc-notify-hooks/notify.json` 并用原生插件命令注册链接：
+
+```bash
+reasonix plugin install ./plugins/cc-notify-hooks --link --replace --yes
+reasonix hook list --json
+```
+
+重启 Reasonix 会话以重新加载 hooks。`/new` 不会重新加载。权限通知、提问和完成事件见 [Reasonix 兼容性说明](compatibility.md#reasonix)。
+
 ## 独立安装
 
 Claude Code 和 ChatGPT Codex 均可通过安装器直接注册 hooks：
@@ -216,14 +272,18 @@ bash install.sh codex
 | --- | --- |
 | Claude Code 插件 | 按宿主插件管理流程更新，再运行 `/reload-plugins` |
 | ChatGPT Codex 插件 | `codex plugin marketplace upgrade cc-notify-hooks`；脚本变化后重新审阅 hooks |
+| Google Antigravity 插件 | [按原来源重新安装](#更新与卸载)；如需先卸载，先保留当前通知配置 |
 | DeepSeek Harness 的 profile 插件 | 更新所引用的仓库后加载新模块；未启用 HMR 时重启宿主 |
 | DeepSeek Harness 的旧 home 级安装 | 安装器识别 v2.4.0 的 `cc-notify-hooks` 条目，保留旧链接及配置，不重复注册 profile 插件；重启宿主加载新模块 |
 | Magpie 本地插件 | 更新所引用的仓库，保留 `configPath` 与 `stateDir`；宿主按插件管理流程加载 |
+| Reasonix 链接插件 | 更新所引用的仓库，重启 Reasonix 会话 |
 | Claude / ChatGPT Codex 独立安装 | 在更新后的仓库中再次执行对应安装器，按提示保留或调整配置；安装器仅替换本安装目录所属的 hook 处理器 |
 
 DeepSeek Harness 的旧兼容链接为 `~/node_modules/@dsh-local/dsh-cc-notify`，旧注册项位于 `${DSH_HOME:-~/.dsh}/cordis.patch.yml`。旧配置继续编辑 `id: cc-notify-hooks`；新 profile 安装使用 `id: dsh-notify-hooks`。
 
-DeepSeek Harness 与 Magpie 的安装器只在配置文件不存在时创建模板，已有配置保留。
+Google Antigravity、DeepSeek Harness 与 Magpie 的安装器只在配置文件不存在时创建模板，已有配置保留。
+
+从旧版本升级后，如需启用 Linux 桌面通知，将模板中的 `channels.linux` 合并到已有 `notify.json`。模板延迟为 3 秒，订阅 `notification`。需要正常回合结束提醒时，加入 `stop`。
 
 ## 验证安装
 
@@ -233,14 +293,13 @@ DeepSeek Harness 与 Magpie 的安装器只在配置文件不存在时创建模�
 bash test_notify.sh list
 ```
 
-需要验证真实送达时，再测试已配置渠道：
+需要验证真实送达时，再测试已配置渠道。例如在能够访问用户 D-Bus 通知服务的 Linux 环境测试桌面通知：
 
 ```bash
-bash test_notify.sh bark
-bash test_notify.sh
+bash test_notify.sh linux
 ```
 
-第一条测试指定渠道，第二条测试所有已启用渠道，均会尝试发送真实通知。模板、会话隔离、宿主适配等开发检查见[测试与验证](development.md#测试与验证)。
+也可将 `linux` 换成 `bark` 等已配置的渠道名。不带参数的 `bash test_notify.sh` 会尝试向所有已启用的渠道发送测试通知。模板、会话隔离、宿主适配等开发检查见[测试与验证](development.md#测试与验证)。
 
 ## 卸载
 
@@ -248,8 +307,10 @@ bash test_notify.sh
 | --- | --- |
 | Claude Code 插件 | 在 `/plugin` 中管理和卸载 |
 | ChatGPT Codex 插件 | 在 `/plugins` 中管理，或执行 `codex plugin remove cc-notify-hooks@cc-notify-hooks` |
+| Google Antigravity 插件 | `agy plugin uninstall cc-notify-hooks`，或按[桌面端卸载步骤](#更新与卸载)操作 |
 | DeepSeek Harness profile 插件 | `dsh plugin --profile <profile> remove dsh-notify-hooks` |
 | Magpie | `magpie plugin rm "<插件名或来源>"` |
+| Reasonix | `reasonix plugin remove cc-notify-hooks --yes`，然后重启会话 |
 
 DeepSeek Harness 的旧 home 级安装需要从 `${DSH_HOME:-~/.dsh}/cordis.patch.yml` 删除本插件的 `cc-notify-hooks` 条目，再移除 `~/node_modules/@dsh-local/dsh-cc-notify` 兼容链接。
 

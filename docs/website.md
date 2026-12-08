@@ -4,12 +4,12 @@ GitHub Pages 继续使用 `docs/`，无需构建步骤或外部运行依赖。
 
 - `index.html`：项目首页，用轻量的双通知概念动画介绍桌面提醒与手机消息，下方提供安装方式、通知渠道与常见问题。首页独立呈现，不嵌入完整演示的 iframe。
 - `demo.html`：独立宽屏演示。播放器使用 16:9 画布，画面中的 macOS 风格笔记本屏幕采用 16:10 比例。
-- `assets/site.css` / `assets/site.js`：首页样式、主题、安装标签和复制命令。
+- `assets/site.css` / `assets/site.js`：首页样式、主题、安装标签和复制命令。安装标签按 `role="tab"` 自动发现，使用 `aria-controls` 关联面板。
 - `assets/home-demo.css` / `assets/home-demo.js`：首页两张通知概念卡片的画面与播放行为。
 - `assets/demo.css` / `assets/demo.js`：完整演示的场景、时间轴和播放控制。
 - `llms.txt`：面向安装 Agent 的纯文本指南，官网和 README 的安装提示词共同引用。
 - `assets/readme-hero-light.svg` / `assets/readme-hero-dark.svg`：README 的自适应主题头图，与官网共用品牌配色。
-- `dsh-index.json`：现有插件索引，网页改版不改变此地址或内容。
+- `dsh-index.json`：DeepSeek Harness 的插件索引，在同一地址按版本提供 `dsh-notify-hooks` 的发布来源。
 
 ## 本地预览
 
@@ -72,8 +72,9 @@ python3 -m http.server 8000
 - 长通知的默认 5 分钟延迟从插件收到宿主事件开始计算，与任务已经运行多久无关。人物离席、任务完成和消息送达应是可区分的步骤。
 - 后续输入等宿主活动会清除对应会话尚未发送的提醒；已送达消息保留，其他会话继续独立排队。看到通知本身不构成取消信号。
 - 手机通知卡片使用示例内容。维护字段时应核对 `scripts/notify.sh` 和 `scripts/channels/feishu.sh`，不要把 Agent 名称误写成实际执行工具名，或补入插件没有提供的会话链接。
-- Claude Code、ChatGPT Codex 与 DeepSeek Harness 提供原生宿主事件；Magpie 观察网关请求与响应。演示的任务验收使用原生 Agent 场景，Magpie 的模型响应结束不能直接表示整个 Agent 任务结束。
+- Claude Code、ChatGPT Codex、Google Antigravity、DeepSeek Harness 与 Reasonix 提供原生宿主事件。演示的任务验收使用原生 Agent 场景。Magpie 观察网关请求与响应，一次模型响应可能只是多轮任务的一步。
 - 网页示例中的手机渠道需由用户实际启用并配置凭据。渠道延迟、事件筛选与安装命令以仓库实现和兼容性文档为准。
+- 短通知演示使用 macOS 风格画面。首页渠道表同时列出 macOS 和 Linux，桌面通知显示在脚本运行的主机上。
 
 ## 修改后的检查重点
 
@@ -85,9 +86,10 @@ python3 -m http.server 8000
 6. 长通知完整展示交付任务、变暗快进、喝咖啡与手机游戏、收到通知、打开消息和回电脑验收；通知信息与实际产品能力一致。
 7. 全屏画布保持 16:9，笔记本屏幕保持 16:10；宽屏尺寸变化时主体和播放器控制可见。
 8. 窄竖屏提示、横屏恢复、隐藏标签页暂停与减少动态效果正常。
-9. 四个安装标签支持方向键、Home、End，安装命令与 Agent 提示词复制成功有反馈；剪贴板不可用时可手动复制。
-10. 禁用 JavaScript 后仍能阅读全部安装命令；相对资源路径在 `/cc-notify-hooks/` 子目录下可用。
+9. Claude Code、ChatGPT Codex、Google Antigravity、DeepSeek Harness、Magpie 的五个安装标签支持方向键、Home、End。Google Antigravity 的标签 `tab-agy` 对应 `panel-agy`，提供原生命令和桌面端安装器两种入口。安装命令和 Agent 提示词复制成功有反馈，剪贴板不可用时可手动复制。
+10. 宽屏安装标签为五列，760 px 及以下为两列，末尾单独成行的标签跨满两列。禁用 JavaScript 后仍能阅读全部安装命令，相对资源路径在 `/cc-notify-hooks/` 子目录下可用。
 11. `llms.txt` 可直接作为纯文本读取；官网与 README 的安装提示词链接一致。README 头图、徽章与新参考文档在 GitHub 中可用。
+12. 首页渠道表列出 7 个秒级和 5 个分钟级标准渠道，Linux 和 macOS 均为 3 秒。页脚链接指向当前发布版本。
 
 快速语法检查：
 

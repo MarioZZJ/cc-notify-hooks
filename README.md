@@ -12,14 +12,14 @@
 
 <p align="center">
   <strong>Agent 继续跑。你不必一直等。</strong><br>
-  为 Claude Code、ChatGPT Codex、DeepSeek Harness 与 Magpie 接入桌面和手机通知。<br>
+  为 Claude Code、ChatGPT Codex、Google Antigravity、DeepSeek Harness、Magpie 与 Reasonix 接入桌面和手机通知。<br>
   需要你回复、确认或验收时，让一条消息把你叫回来。
 </p>
 
 <p align="center">
   <a href="https://github.com/MarioZZJ/cc-notify-hooks/releases"><img src="https://img.shields.io/github/v/release/MarioZZJ/cc-notify-hooks?style=flat-square&amp;color=a96d37" alt="最新发布版本"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/MarioZZJ/cc-notify-hooks?style=flat-square&amp;color=718472" alt="MIT License"></a>
-  <a href="#支持的渠道"><img src="https://img.shields.io/badge/channels-11-68839a?style=flat-square" alt="支持 11 个通知渠道"></a>
+  <a href="#支持的渠道"><img src="https://img.shields.io/badge/channels-12-68839a?style=flat-square" alt="支持 12 个标准通知渠道"></a>
 </p>
 
 <p align="center">
@@ -28,6 +28,8 @@
   <a href="#配置">配置通知</a> ·
   <a href="#文档">完整文档</a>
 </p>
+
+[v2.6.0](https://github.com/MarioZZJ/cc-notify-hooks/releases/tag/v2.6.0) 增加 Google Antigravity 原生插件和 Linux 桌面通知。
 
 ## 让提醒跟上你的工作节奏
 
@@ -62,7 +64,7 @@
 
 ### 手动安装
 
-先确保运行插件的环境有 **Bash、`jq` 和 `curl`**。macOS 原生通知通过 `osascript` 发送；`jq` 可使用 `brew install jq` 或 `apt install jq` 安装。
+先确保运行插件的环境有 **Bash、`jq` 和 `curl`**。macOS 桌面通知使用 `osascript`。Linux 桌面通知使用 `notify-send`，要求能访问脚本运行用户的 D-Bus 桌面通知服务。依赖安装方法见[安装指南](docs/getting-started.md#依赖)。
 
 选择你使用的宿主。ChatGPT Codex 接入要求运行环境支持**本地插件与 hooks**，下面保留终端安装命令及桌面端审阅入口。
 
@@ -94,6 +96,21 @@ codex plugin add cc-notify-hooks@cc-notify-hooks
 启动新会话，在 `/hooks` 中审阅并信任 hooks；桌面端使用 **Settings > Hooks**。随后使用插件的 `config` 技能或安装后的 setup 入口配置渠道。
 
 命令行 0.169.0 的 hooks 默认开启；若此前关闭过，请在 `${CODEX_HOME:-~/.codex}/config.toml` 中恢复 `[features].hooks = true`。插件脚本升级后需要重新审阅。完整步骤见 [ChatGPT Codex 安装说明](docs/getting-started.md#chatgpt-codex)。
+
+</details>
+
+<details>
+<summary><strong>Google Antigravity</strong> · 原生插件</summary>
+
+已有 `agy` 1.5.13 或更新版本时，从 GitHub 安装：
+
+```bash
+agy plugin install https://github.com/MarioZZJ/cc-notify-hooks/tree/main/plugins/cc-notify-hooks
+```
+
+也可克隆仓库后在仓库根目录运行 `bash install.sh agy`。安装器支持仅安装 Antigravity App 或 IDE 的环境。同机同一用户的 App、CLI、IDE 和编辑器扩展共享全局插件。
+
+在插件数据目录的 `notify.json` 或 `${GEMINI_HOME:-~/.gemini}/cc-notify-hooks/notify.json` 中启用所需渠道。结构化提问和异常使用 `notification`，需要正常回合完成提醒时订阅 `stop`。完整步骤见 [Google Antigravity 安装说明](docs/getting-started.md#google-antigravity)。
 
 </details>
 
@@ -134,11 +151,11 @@ Magpie 通知表示**模型响应完成或模型请求异常**；一次模型响
 <a id="方式五本地-claude-插件模式"></a>
 <a id="方式六claude--codex-独立安装"></a>
 
-其他入口：[Claude 本地插件模式](docs/getting-started.md#claude-本地插件模式) · [Claude / ChatGPT Codex 独立安装](docs/getting-started.md#独立安装) · [更新、迁移与卸载](docs/getting-started.md#更新与迁移)
+其他入口：[Reasonix 原生插件](docs/getting-started.md#reasonix) · [Claude 本地插件模式](docs/getting-started.md#claude-本地插件模式) · [Claude / ChatGPT Codex 独立安装](docs/getting-started.md#独立安装) · [更新、迁移与卸载](docs/getting-started.md#更新与迁移)
 
 ## 配置
 
-Claude Code 可运行 `/cc-notify-hooks:config`；ChatGPT Codex 可使用插件的 `config` 技能。DeepSeek Harness 与 Magpie 直接编辑安装步骤中列出的配置文件。[配置路径与完整字段](docs/configuration.md)中也提供手动设置方法。
+Claude Code 可运行 `/cc-notify-hooks:config`。ChatGPT Codex 与 Google Antigravity 可使用插件的 `config` 技能，也可手动编辑 `notify.json`。DeepSeek Harness、Magpie 与 Reasonix 可直接编辑各自的配置文件。各宿主的路径和查找顺序见[配置指南](docs/configuration.md)。
 
 下面是“桌面及时提醒 + 飞书离席通知”的示例，填写自己的 Webhook 后再启用：
 
@@ -146,6 +163,11 @@ Claude Code 可运行 `/cc-notify-hooks:config`；ChatGPT Codex 可使用插件�
 {
   "channels": {
     "macos": {
+      "enabled": true,
+      "delay": 3,
+      "events": ["notification", "stop"]
+    },
+    "linux": {
       "enabled": true,
       "delay": 3,
       "events": ["notification", "stop"]
@@ -162,7 +184,7 @@ Claude Code 可运行 `/cc-notify-hooks:config`；ChatGPT Codex 可使用插件�
 }
 ```
 
-**默认配置更安静：**[配置模板](plugins/cc-notify-hooks/config/notify.example.json)只启用 macOS 的 `notification`，其他渠道默认关闭。上面的示例额外订阅 `stop`，接收原生 Agent 的正常回合结束提醒。
+[配置模板](plugins/cc-notify-hooks/config/notify.example.json)默认启用 `macos` 和 `linux`，两者均延迟 3 秒并只订阅 `notification`。插件按脚本运行环境的操作系统分发桌面通知。上面的示例额外订阅 `stop`，接收原生 Agent 的正常回合结束提醒。已有配置可手动合并 `linux` 项。
 
 `notification` 覆盖等待确认、结构化提问、异常，以及 Magpie 的网关响应；`stop` 用于原生 Agent 的正常回合结束。长通知的默认延迟为插件收到事件后的 5 分钟，可按自己的工作习惯调整。各渠道凭据的获取方法见[配置指南](docs/configuration.md#渠道凭据)。
 
@@ -171,11 +193,12 @@ Claude Code 可运行 `/cc-notify-hooks:config`；ChatGPT Codex 可使用插件�
 | 渠道 | 默认延迟 | 适合的接收方式 |
 | --- | --- | --- |
 | macOS | 3 秒 | 本机系统通知 |
+| Linux | 3 秒 | `notify-send` 桌面通知 |
 | Telegram | 5 秒 | Bot 消息 |
 | Bark · Pushover · ntfy · Gotify | 15 秒 | 手机推送、跨平台推送或自建服务 |
 | 企业微信 · 飞书 · 钉钉 · Slack · Discord | 5 分钟 | 工作群与异步消息 |
 
-11 个渠道均可独立启用、设置延迟与筛选事件。[查看每个渠道的格式与凭据 →](docs/configuration.md#渠道与默认值)
+12 个标准渠道均可独立启用、设置延迟与筛选事件。另附可手动配置的 cmux 渠道。[查看每个渠道的格式与凭据 →](docs/configuration.md#渠道与默认值)
 
 ## 常见问题
 
@@ -196,14 +219,14 @@ Claude Code 可运行 `/cc-notify-hooks:config`；ChatGPT Codex 可使用插件�
 <details>
 <summary><strong>在远程服务器运行，也能收到通知吗？</strong></summary>
 
-发送脚本在执行 hook 的环境运行。该环境具备 Bash、`jq`、`curl` 并能访问所选渠道时，可发送手机或工作群消息。macOS 原生通知由运行脚本的 Mac 发出；远程环境可选用推送渠道。
+桌面通知显示在运行脚本的主机上。通过 SSH 在 Linux 运行时，`notify-send` 只能通知远端主机上该运行用户可访问的桌面会话。Linux 主机没有可用的桌面通知服务，或你想在另一台设备上接收提醒时，请配置 Telegram、Bark 等手机渠道。Google Antigravity 支持在本机或 SSH 主机上运行的宿主；云端托管的 Remote Agents 不加载本地命令 hooks。
 
 </details>
 
 <details>
 <summary><strong>应该装原生插件，还是 Magpie 插件？</strong></summary>
 
-需要等待确认、结构化提问和回合结束信息时，选择对应 Agent 的原生入口。需要观察经过 Magpie 的模型请求时，选择网关插件。两个入口同时启用会分别通知；适配版本、事件范围与市场状态见[兼容性说明](docs/compatibility.md)。
+需要结构化提问、回合结束等会话事件时，选择对应 Agent 的原生入口。权限等待取决于各宿主提供的信号，Google Antigravity 暂无这类外部 hook。需要观察经过 Magpie 的模型请求时，选择网关插件。两个入口同时启用会分别通知。适配版本、事件范围与市场状态见[兼容性说明](docs/compatibility.md)。
 
 </details>
 

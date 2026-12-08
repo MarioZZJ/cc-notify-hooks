@@ -5,14 +5,14 @@
     "email": "i@mariozzj.cn"
   },
   "metadata": {
-    "description": "Claude Code 分级推送通知插件，支持 11 个通知渠道"
+    "description": "Claude Code 分级推送通知插件，支持 12 个通知渠道"
   },
   "plugins": [
     {
       "name": "cc-notify-hooks",
       "source": "./plugins/cc-notify-hooks",
-      "description": "Tiered push notifications for Claude Code — macOS, Bark, Telegram, Feishu, DingTalk, Slack, Discord, Pushover, ntfy, Gotify",
-      "version": "2.5.0",
+      "description": "Tiered push notifications for Claude Code — macOS, Linux, Bark, Telegram, Feishu, DingTalk, Slack, Discord, Pushover, ntfy, Gotify",
+      "version": "2.6.0",
       "author": {
         "name": "MarioZZJ"
       },

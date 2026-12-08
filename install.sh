@@ -6,12 +6,14 @@
 #   bash install.sh           # 交互式选择目标
 #   bash install.sh claude    # 直接安装 Claude Code 分支
 #   bash install.sh codex     # 直接安装 Codex CLI 分支
+#   bash install.sh agy       # 安装 Google Antigravity 插件
 #   bash install.sh dsh web   # 安装到 dsh 的 web profile（桌面版用 desktop）
 #   bash install.sh magpie    # 注册 Magpie 网关 hook 插件
 #
 # 或绕过路由直接调用子脚本：
 #   bash install/claude.sh
 #   bash install/codex.sh
+#   bash install/agy.sh
 
 set -euo pipefail
 
@@ -38,8 +40,9 @@ if [ -z "$TARGET" ]; then
     echo "    2) Codex CLI    (~/.codex/)"
     echo "    3) dsh          (原生插件)"
     echo "    4) Magpie       (网关 hook 插件)"
+    echo "    5) Google Antigravity (CLI / 桌面原生插件)"
     echo ""
-    printf "  选择 [1/2/3/4]: "
+    printf "  选择 [1/2/3/4/5]: "
     read -r choice
 
     case "$choice" in
@@ -47,6 +50,7 @@ if [ -z "$TARGET" ]; then
         2) TARGET="codex" ;;
         3) TARGET="dsh" ;;
         4) TARGET="magpie" ;;
+        5) TARGET="agy" ;;
         *) echo -e "  ${YELLOW}无效选择，退出${NC}" ; exit 1 ;;
     esac
     echo ""
@@ -66,6 +70,9 @@ case "$TARGET" in
         echo ""
         exec bash "$REPO_ROOT/install/codex.sh"
         ;;
+    agy|antigravity)
+        exec bash "$REPO_ROOT/install/agy.sh"
+        ;;
     dsh|deepseek|harness)
         exec bash "$REPO_ROOT/install/dsh.sh" "${2:-web}"
         ;;
@@ -77,7 +84,7 @@ case "$TARGET" in
         ;;
     *)
         echo "  未知目标: $TARGET"
-        echo "  支持的目标: claude, codex, dsh, magpie"
+        echo "  支持的目标: claude, codex, agy (antigravity), dsh, magpie, reasonix"
         exit 1
         ;;
 esac

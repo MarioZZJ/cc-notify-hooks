@@ -6,6 +6,11 @@
       "sound": "Glass",
       "events": ["notification"]
     },
+    "linux": {
+      "enabled": true,
+      "delay": 3,
+      "events": ["notification"]
+    },
     "bark": {
       "enabled": false,
       "delay": 15,

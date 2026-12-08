@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # 提问工具 PreToolUse dispatcher（Codex / Reasonix / dsh 共用）
-# request_user_input（Codex）、ask / AskUserQuestion（Reasonix/dsh）触发等待通知，
+# request_user_input（Codex）、ask / AskUserQuestion（Reasonix/dsh）和
+# ask_question（Antigravity）触发等待通知，
 # 其他工具维持原有 pending 清理行为。
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -14,7 +15,7 @@ printf '%s' "$EVENT_DATA" | jq -e 'type == "object"' >/dev/null 2>&1 || exit 0
 TOOL_NAME=$(printf '%s' "$EVENT_DATA" | jq -r '.tool_name // empty' 2>/dev/null || true)
 
 case "$TOOL_NAME" in
-    request_user_input|ask|AskUserQuestion)
+    request_user_input|ask|AskUserQuestion|ask_question)
         QUESTION_COUNT=$(printf '%s' "$EVENT_DATA" | jq -r '
             if (.tool_input.questions? | type) == "array"
             then (.tool_input.questions | length)
