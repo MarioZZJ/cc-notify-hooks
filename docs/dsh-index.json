@@ -24,6 +24,19 @@
       },
       "versions": [
         {
+          "version": "2.6.0",
+          "publishTimestamp": 1796722048,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MarioZZJ/cc-notify-hooks.git",
+            "commit": "0e98ab784ae79f468c14b263970186d2a1592938",
+            "path": "plugins/cc-notify-hooks"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.3"
+          }
+        },
+        {
           "version": "2.5.0",
           "publishTimestamp": 1794675005,
           "source": {
